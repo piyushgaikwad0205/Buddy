@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "skills": {
+    "amazon-bedrock": {
+      "source": "registry:aws/amazon-bedrock",
+      "commit_sha": "b8eab21a3d81dc21f134186730a2347cbc77f426",
+      "digest": "sha256:5438d017c72fe75b98fdc0e99b4d99868800c7048c252c500b5498874050fc88",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    },
+    "find-a-skill": {
+      "source": "registry:skillmd/find-a-skill",
+      "digest": "sha256:548b3a322076c15cfba34546015d574f3d054ffa0aa9ea90821222393fe53713",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    },
+    "find-skills": {
+      "source": "registry:vercel-labs/find-skills",
+      "commit_sha": "2adcfe5a4cce0ce5f4d5547a997b2a161ec5d127",
+      "digest": "sha256:075fb7ca2cdcc2eb6c4766e5786fbb8adb0c51c558ceccefa6a0eddb16172474",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    },
+    "rust": {
+      "source": "registry:claude-dev-suite/rust",
+      "commit_sha": "fb1550c71a6af70ec01de79534263260f2246050",
+      "digest": "sha256:854f33062d672239c48cab0f3869f22e359e3661a0dd8518af0ee080b412b23e",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    },
+    "rust-tauri-development": {
+      "source": "registry:curiositech/rust-tauri-development",
+      "commit_sha": "cda2d57657d5807a1c7fd070586fcff139c9a3b5",
+      "digest": "sha256:f8ae884054aa049586e3920b04df4d2d57554fd59949b86dca99daf2e2d643fb",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    },
+    "tauri": {
+      "source": "registry:claude-dev-suite/tauri",
+      "commit_sha": "47513f00b63bab59840c409002707edf55a0f7bf",
+      "digest": "sha256:38539b1b4e197724892928c91f5b1cd882ec79fb2c28e47de8e4085323474cfd",
+      "agents": [
+        "codex",
+        "cline"
+      ],
+      "mode": {
+        "codex": "canonical",
+        "cline": "canonical"
+      }
+    }
+  }
+}
