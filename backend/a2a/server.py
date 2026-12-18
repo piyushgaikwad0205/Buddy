@@ -1,5 +1,7 @@
 import asyncio
+import hmac
 import logging
+import os
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events.event_queue_v2 import EventQueue
@@ -24,12 +26,61 @@ from a2a.types import (
     TaskState,
 )
 from fastapi import FastAPI
+from starlette.responses import JSONResponse
 
 from backend.agents.specialist import run_specialist
-from backend.core.settings import get_a2a_public_url, get_specialist_role
+from backend.core.settings import (
+    auth_enabled,
+    get_a2a_public_url,
+    get_specialist_role,
+)
+from backend.core.auth import validate_auth_configuration
 from backend.schemas.agents import AgentRole
 
 logger = logging.getLogger(__name__)
+
+A2A_EXECUTION_TIMEOUT_SECONDS = 90
+
+
+class A2AServiceAuthMiddleware:
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if path in {"/.well-known/agent-card.json", "/health", "/ready"}:
+            await self.app(scope, receive, send)
+            return
+
+        expected = os.getenv("A2A_SERVICE_TOKEN")
+        if not expected:
+            if auth_enabled():
+                await JSONResponse(
+                    status_code=503,
+                    content={"detail": "A2A_SERVICE_TOKEN is not configured."},
+                )(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        supplied = headers.get(b"authorization", b"").decode(
+            "latin-1"
+        )
+        scheme, _, token = supplied.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(token, expected):
+            await JSONResponse(
+                status_code=401,
+                content={"detail": "Valid A2A service credentials are required."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 
 class StrandsA2AExecutor(AgentExecutor):
@@ -57,12 +108,32 @@ class StrandsA2AExecutor(AgentExecutor):
         await updater.start_work()
 
         try:
-            result = await run_specialist(
-                self.role,
-                context.get_user_input(),
-            )
+            async with asyncio.timeout(A2A_EXECUTION_TIMEOUT_SECONDS):
+                result = await run_specialist(
+                    self.role,
+                    context.get_user_input(),
+                )
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            logger.warning(
+                "Strands %s specialist exceeded its execution deadline",
+                self.role.value,
+            )
+            await updater.failed(
+                Message(
+                    role=Role.ROLE_AGENT,
+                    parts=[
+                        Part(
+                            text=(
+                                f"{self.role.value} specialist timed out after "
+                                f"{A2A_EXECUTION_TIMEOUT_SECONDS} seconds."
+                            )
+                        )
+                    ],
+                )
+            )
+            return
         except Exception as exc:
             logger.exception("Strands %s specialist execution failed", self.role.value)
             await updater.failed(
@@ -94,6 +165,7 @@ def create_a2a_app(
     role: AgentRole | None = None,
     public_url: str | None = None,
 ) -> FastAPI:
+    validate_auth_configuration()
     role = role or get_specialist_role()
     public_url = (public_url or get_a2a_public_url()).rstrip("/")
     card = AgentCard(
@@ -127,6 +199,7 @@ def create_a2a_app(
         agent_card=card,
     )
     app = FastAPI(title=f"Buddy {role.value.title()} A2A Agent")
+    app.add_middleware(A2AServiceAuthMiddleware)
     add_a2a_routes_to_fastapi(
         app,
         agent_card_routes=create_agent_card_routes(card),

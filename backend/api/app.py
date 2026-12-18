@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 import time
 from uuid import UUID, uuid4
@@ -6,13 +7,33 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from backend.api.routes.agents import router as agents_router
+from backend.api.routes.applications import router as applications_router
+from backend.api.routes.artifacts import router as artifacts_router
 from backend.api.routes.health import router as health_router
+from backend.api.routes.metrics import router as metrics_router
+from backend.api.routes.runs import router as runs_router
 from backend.api.routes.system import router as system_router
+from backend.core.auth import validate_auth_configuration
 from backend.core.logging_config import configure_logging, request_id_context
+from backend.core.metrics import REQUEST_COUNT, REQUEST_DURATION
+from backend.core.runtime import RuntimeServices
 
 configure_logging()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="BuddyBackend", version="0.1.0")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    validate_auth_configuration()
+    runtime = RuntimeServices.create()
+    app.state.runtime = runtime
+    try:
+        yield
+    finally:
+        await runtime.close()
+
+
+app = FastAPI(title="BuddyBackend", version="0.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -30,6 +51,15 @@ async def add_request_context(request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         route = request.scope.get("route")
+        route_path = getattr(route, "path", request.url.path)
+        REQUEST_COUNT.labels(
+            request.method,
+            route_path,
+            str(response.status_code),
+        ).inc()
+        REQUEST_DURATION.labels(request.method, route_path).observe(
+            time.perf_counter() - started_at
+        )
         logger.info(
             "http_request",
             extra={
@@ -79,3 +109,7 @@ async def root() -> dict[str, str]:
 app.include_router(health_router)
 app.include_router(system_router)
 app.include_router(agents_router)
+app.include_router(applications_router)
+app.include_router(artifacts_router)
+app.include_router(metrics_router)
+app.include_router(runs_router)

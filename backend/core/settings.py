@@ -2,6 +2,7 @@ import os
 
 import boto3
 from dotenv import load_dotenv
+from sqlalchemy.engine import URL
 
 from backend.schemas.agents import AgentRole
 
@@ -19,6 +20,61 @@ def get_aws_region() -> str | None:
 
 def get_bedrock_model_id() -> str:
     return os.getenv("BEDROCK_MODEL_ID", "apac.amazon.nova-micro-v1:0")
+
+
+def get_database_url() -> str | None:
+    configured_url = os.getenv("DATABASE_URL")
+    if configured_url:
+        return configured_url
+
+    host = os.getenv("DB_HOST")
+    if not host:
+        return None
+    username = os.getenv("DB_USERNAME")
+    password = os.getenv("DB_PASSWORD")
+    database = os.getenv("DB_NAME", "buddy")
+    if not username or not password:
+        raise RuntimeError(
+            "DB_HOST requires DB_USERNAME and DB_PASSWORD."
+        )
+    return URL.create(
+        "postgresql+asyncpg",
+        username=username,
+        password=password,
+        host=host,
+        port=int(os.getenv("DB_PORT", "5432")),
+        database=database,
+    ).render_as_string(hide_password=False)
+
+
+def get_redis_url() -> str | None:
+    configured_url = os.getenv("REDIS_URL")
+    if configured_url:
+        return configured_url
+    host = os.getenv("REDIS_HOST")
+    if not host:
+        return None
+    password = os.getenv("REDIS_PASSWORD")
+    return URL.create(
+        "rediss" if os.getenv("REDIS_TLS", "true").lower() in {"1", "true", "yes"} else "redis",
+        username=os.getenv("REDIS_USERNAME", ""),
+        password=password or None,
+        host=host,
+        port=int(os.getenv("REDIS_PORT", "6379")),
+        database="0",
+    ).render_as_string(hide_password=False)
+
+
+def get_artifact_bucket() -> str | None:
+    return os.getenv("S3_ARTIFACT_BUCKET") or None
+
+
+def auth_enabled() -> bool:
+    return os.getenv("AUTH_ENABLED", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def get_specialist_role() -> AgentRole:

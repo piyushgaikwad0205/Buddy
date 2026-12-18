@@ -1,0 +1,1390 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Buddy Strands agent platform — private specialist services share durable AWS
+  data stores behind a TLS-only public API.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: Public ALB -> private ECS API + private A2A ECS services; encrypted RDS, Redis & S3
+    must:
+      - Keep specialists private; expose only the TLS ALB listener
+      - Run Alembic upgrade before enabling API tasks on a new database
+      - Keep Cognito and service-token values in Secrets Manager / Cognito, never template literals
+    ref:
+      - at: infrastructure/README.md
+        has: Deployment assumptions, migration order, and operational constraints
+        scope: same repository
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: Immutable ECR image URI for the Buddy backend (tag or digest).
+    AllowedPattern: ".+"
+  CertificateArn:
+    Type: String
+    Description: ACM certificate ARN for the public API hostname in this region.
+    AllowedPattern: "^arn:aws(-[a-z]+)?:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$"
+  BedrockModelId:
+    Type: String
+    Default: apac.amazon.nova-micro-v1:0
+    Description: Bedrock model or inference profile ID available in the deployment region.
+  BedrockModelArns:
+    Type: CommaDelimitedList
+    Description: >-
+      IAM resource ARNs for the selected Bedrock model/profile; include underlying
+      foundation-model ARNs when the profile requires them.
+  DatabaseInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+    AllowedPattern: "^db\\.[a-z0-9]+\\.[a-z0-9]+$"
+    Description: RDS PostgreSQL instance class.
+  CacheNodeType:
+    Type: String
+    Default: cache.t4g.micro
+    AllowedPattern: "^cache\\.[a-z0-9]+\\.[a-z0-9]+$"
+    Description: ElastiCache Redis node type.
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Isolates public ingress, application tasks, and stateful data-plane resources.
+        must:
+          - Keep private workloads in private subnets without public IP assignment
+        mutable: change-with-constraints
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-vpc"
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides internet access only to public ALB and NAT subnets.
+        must:
+          - Do not attach public routes to private workload subnets
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-igw"
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref Vpc
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: 10.0.0.0/24
+      MapPublicIpOnLaunch: false
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-public-a"
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: 10.0.1.0/24
+      MapPublicIpOnLaunch: false
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-public-b"
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: 10.0.10.0/24
+      MapPublicIpOnLaunch: false
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-private-a"
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: 10.0.11.0/24
+      MapPublicIpOnLaunch: false
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-private-b"
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    Metadata:
+      guard:
+        SuppressedRules:
+          - NO_UNRESTRICTED_ROUTE_TO_IGW
+      com.aws.cloudformation.Context:
+        why: Routes only the public ALB/NAT subnets to the internet gateway.
+        must:
+          - Keep workload subnets on the private NAT route table
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnetARouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnetA
+
+  PublicSubnetBRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnetB
+
+  NatAddress:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatAddress.AllocationId
+      SubnetId: !Ref PublicSubnetA
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  PrivateDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetARouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnetA
+
+  PrivateSubnetBRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnetB
+
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Terminates public TLS and forwards API traffic to the private API service.
+        must:
+          - Public ingress is limited to HTTP redirect and HTTPS listener ports
+          - Do not add direct public ingress to task, database, or cache groups
+    Properties:
+      GroupDescription: Public HTTP redirect and HTTPS API ingress.
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      VpcId: !Ref Vpc
+
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows API traffic only from the public ALB; API initiates private service calls.
+        must:
+          - No direct internet ingress to the API task
+    Properties:
+      GroupDescription: Private API task traffic.
+      VpcId: !Ref Vpc
+
+  ApiIngressFromLoadBalancer:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      FromPort: 8000
+      GroupId: !Ref ApiSecurityGroup
+      IpProtocol: tcp
+      SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+      ToPort: 8000
+
+  AgentSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps independent A2A specialists reachable only from API and peer specialists.
+        must:
+          - Specialist endpoints remain private; A2A requests require the shared service token
+    Properties:
+      GroupDescription: Private A2A specialist task traffic.
+      VpcId: !Ref Vpc
+
+  AgentIngressFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      FromPort: 8001
+      GroupId: !Ref AgentSecurityGroup
+      IpProtocol: tcp
+      SourceSecurityGroupId: !Ref ApiSecurityGroup
+      ToPort: 8001
+
+  AgentIngressFromPeers:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      FromPort: 8001
+      GroupId: !Ref AgentSecurityGroup
+      IpProtocol: tcp
+      SourceSecurityGroupId: !Ref AgentSecurityGroup
+      ToPort: 8001
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Restricts PostgreSQL access to the application API tasks.
+        must:
+          - PostgreSQL must not be publicly accessible
+          - Do not permit ingress from the internet or specialist task group
+    Properties:
+      GroupDescription: Private PostgreSQL ingress from API tasks.
+      VpcId: !Ref Vpc
+
+  DatabaseIngressFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      FromPort: 5432
+      GroupId: !Ref DatabaseSecurityGroup
+      IpProtocol: tcp
+      SourceSecurityGroupId: !Ref ApiSecurityGroup
+      ToPort: 5432
+
+  CacheSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Restricts TLS Redis access to API tasks requiring request reservations.
+        must:
+          - Require transport encryption and keep Redis private
+    Properties:
+      GroupDescription: Private Redis ingress from API tasks.
+      VpcId: !Ref Vpc
+
+  CacheIngressFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      FromPort: 6379
+      GroupId: !Ref CacheSecurityGroup
+      IpProtocol: tcp
+      SourceSecurityGroupId: !Ref ApiSecurityGroup
+      ToPort: 6379
+
+  RuntimeEncryptionKey:
+    Type: AWS::KMS::Key
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Customer-managed key for runtime secrets and CloudWatch log groups.
+        must:
+          - Retain the key while encrypted secrets or logs still need recovery
+          - Limit CloudWatch Logs use to this stack's log-group encryption context
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "${AWS::StackName} runtime secrets and logs"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowAccountKeyAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: kms:*
+            Resource: "*"
+          - Sid: AllowCloudWatchLogsUseForThisStack
+            Effect: Allow
+            Principal:
+              Service: !Sub "logs.${AWS::Region}.amazonaws.com"
+            Action:
+              - kms:Encrypt*
+              - kms:Decrypt*
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:Describe*
+            Resource: "*"
+            Condition:
+              ArnLike:
+                kms:EncryptionContext:aws:logs:arn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/buddy/${AWS::StackName}/*"
+
+  DatabaseSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      guard:
+        SuppressedRules:
+          - SECRETSMANAGER_ROTATION_ENABLED_CHECK
+      com.aws.cloudformation.Context:
+        why: Generates the RDS password outside source and template literals; rotation requires a coordinated DB rollout.
+        must:
+          - Do not output or log the secret value
+    Properties:
+      Description: !Sub "${AWS::StackName} PostgreSQL credentials"
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"buddy"}'
+        GenerateStringKey: password
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  RedisSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      guard:
+        SuppressedRules:
+          - SECRETSMANAGER_ROTATION_ENABLED_CHECK
+      com.aws.cloudformation.Context:
+        why: Generates Redis AUTH material; rotation needs a coordinated cache and task rollout.
+        must:
+          - Keep token out of templates, outputs, logs, and source
+    Properties:
+      Description: !Sub "${AWS::StackName} Redis AUTH token"
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      GenerateSecretString:
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  A2AServiceSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      guard:
+        SuppressedRules:
+          - SECRETSMANAGER_ROTATION_ENABLED_CHECK
+      com.aws.cloudformation.Context:
+        why: Shared A2A credential; rotation needs coordinated API and specialist task replacement.
+        must:
+          - Rotate service credential only with coordinated API and specialist rollout
+    Properties:
+      Description: !Sub "${AWS::StackName} private A2A service token"
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  MetricsSecret:
+    Type: AWS::SecretsManager::Secret
+    Metadata:
+      guard:
+        SuppressedRules:
+          - SECRETSMANAGER_ROTATION_ENABLED_CHECK
+      com.aws.cloudformation.Context:
+        why: Protects the Prometheus endpoint from unauthenticated information disclosure.
+        must:
+          - Do not publish this value in outputs or service logs
+    Properties:
+      Description: !Sub "${AWS::StackName} metrics bearer token"
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  DatabaseSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private database subnets.
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores app specs, owner mappings, state events, mutations, runs, and diagnostics.
+        must:
+          - Keep storage encrypted and instance private
+          - Retain data during stack deletion or replacement
+          - Apply Alembic migrations before serving application traffic
+        mutable: change-with-constraints
+        mutability:
+          DBName: must-never-change
+          MasterUsername: must-never-change
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AllocatedStorage: "20"
+      AllowMajorVersionUpgrade: false
+      AutoMinorVersionUpgrade: true
+      BackupRetentionPeriod: 7
+      CopyTagsToSnapshot: true
+      DBInstanceClass: !Ref DatabaseInstanceClass
+      DBName: buddy
+      DBSubnetGroupName: !Ref DatabaseSubnetGroup
+      DeletionProtection: true
+      EnableCloudwatchLogsExports:
+        - postgresql
+        - upgrade
+      Engine: postgres
+      MasterUsername: buddy
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}"
+      MaxAllocatedStorage: 100
+      PubliclyAccessible: false
+      StorageEncrypted: true
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+
+  CacheSubnetGroup:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Private cache subnets.
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+
+  Redis:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides optional fast idempotency reservations for the API.
+        must:
+          - Require TLS and AUTH; do not make the cache publicly accessible
+        mutable: change-with-constraints
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AtRestEncryptionEnabled: true
+      AuthToken: !Sub "{{resolve:secretsmanager:${RedisSecret}:SecretString}}"
+      AutomaticFailoverEnabled: false
+      CacheNodeType: !Ref CacheNodeType
+      CacheSubnetGroupName: !Ref CacheSubnetGroup
+      Engine: redis
+      NumCacheClusters: 1
+      Port: 6379
+      ReplicationGroupDescription: !Sub "${AWS::StackName} API coordination cache"
+      SecurityGroupIds:
+        - !Ref CacheSecurityGroup
+      TransitEncryptionEnabled: true
+
+  ArtifactAccessLogsBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_LOGGING_ENABLED
+      com.aws.cloudformation.Context:
+        why: Stores S3 server-access logs; logging this destination bucket would recurse.
+        must:
+          - Keep access logs private, encrypted, and lifecycle-expired
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAccessLogs
+            Status: Enabled
+            ExpirationInDays: 90
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  ArtifactAccessLogsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+      com.aws.cloudformation.Context:
+        why: Allows only S3 log delivery and denies non-TLS bucket requests.
+        must:
+          - Restrict log writes to the artifact bucket and this account
+    Properties:
+      Bucket: !Ref ArtifactAccessLogsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowArtifactBucketAccessLogs
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${ArtifactAccessLogsBucket.Arn}/access/*"
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt ArtifactBucket.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ArtifactAccessLogsBucket.Arn
+              - !Sub "${ArtifactAccessLogsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores bounded JSON and ZIP app bundles separately from relational metadata.
+        must:
+          - Block public access, encrypt data, and retain versioned artifacts
+          - Require TLS for all bucket access
+        mutable: change-with-constraints
+        mutability:
+          BucketName: must-never-change
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LoggingConfiguration:
+        DestinationBucketName: !Ref ArtifactAccessLogsBucket
+        LogFilePrefix: access/
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+      com.aws.cloudformation.Context:
+        why: Enforces transport security for retained application artifacts.
+        must:
+          - Keep the explicit deny for non-TLS requests
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ArtifactBucket.Arn
+              - !Sub "${ArtifactBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      LogGroupName: !Sub "/buddy/${AWS::StackName}/api"
+      RetentionInDays: 30
+
+  AgentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !GetAtt RuntimeEncryptionKey.Arn
+      LogGroupName: !Sub "/buddy/${AWS::StackName}/agents"
+      RetentionInDays: 30
+
+  CognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Issues user-pool JWTs for backend APIs; clients need no AWS credentials.
+        must:
+          - Use user-pool access tokens for API requests
+          - Do not create a public-client app secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AutoVerifiedAttributes:
+        - email
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      MfaConfiguration: OPTIONAL
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      UsernameAttributes:
+        - email
+
+  CognitoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Public client supports SRP sign-in without a client-held secret.
+        must:
+          - GenerateSecret must remain false for browser and desktop public clients
+    Properties:
+      AccessTokenValidity: 15
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      GenerateSecret: false
+      IdTokenValidity: 15
+      PreventUserExistenceErrors: ENABLED
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      UserPoolId: !Ref CognitoUserPool
+
+  ApiTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      guard:
+        SuppressedRules:
+          - IAM_NO_INLINE_POLICY_CHECK
+      com.aws.cloudformation.Context:
+        why: Lets ECS pull the image, write logs, and inject this service's runtime secrets via a role-scoped inline policy.
+        must:
+          - Grant secret reads only for this stack's runtime secrets
+          - Do not grant Bedrock or application S3 permissions to the execution role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadBuddyRuntimeSecrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref DatabaseSecret
+                  - !Ref RedisSecret
+                  - !Ref A2AServiceSecret
+                  - !Ref MetricsSecret
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt RuntimeEncryptionKey.Arn
+
+  AgentTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      guard:
+        SuppressedRules:
+          - IAM_NO_INLINE_POLICY_CHECK
+      com.aws.cloudformation.Context:
+        why: Pulls the specialist image, writes agent logs, and injects its A2A token via a role-scoped inline policy.
+        must:
+          - Grant secret reads only to the shared A2A token
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadA2AServiceSecret
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref A2AServiceSecret
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt RuntimeEncryptionKey.Arn
+
+  ApiTaskRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      guard:
+        SuppressedRules:
+          - IAM_NO_INLINE_POLICY_CHECK
+      com.aws.cloudformation.Context:
+        why: Grants the API only Bedrock inference and app artifact operations through a role-scoped inline policy.
+        must:
+          - Restrict Bedrock resources to the selected model/profile ARNs
+          - Restrict S3 object access to the apps prefix of this bucket
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ApiModelAndArtifactAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Ref BedrockModelArns
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub "${ArtifactBucket.Arn}/apps/*"
+
+  AgentTaskRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      guard:
+        SuppressedRules:
+          - IAM_NO_INLINE_POLICY_CHECK
+      com.aws.cloudformation.Context:
+        why: Grants specialists inference access without API data-store permissions through a role-scoped inline policy.
+        must:
+          - Restrict Bedrock resources to the selected model/profile ARNs
+          - Do not grant direct database or Redis access to specialists
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SpecialistBedrockInference
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Ref BedrockModelArns
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs API and separately deployable Strands A2A specialist services.
+        must:
+          - Keep service discovery private to the application VPC
+    Properties:
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  AgentNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: buddy.local
+      Vpc: !Ref Vpc
+
+  CompilerDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      DnsConfig:
+        DnsRecords:
+          - TTL: 10
+            Type: A
+        NamespaceId: !Ref AgentNamespace
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+      Name: compiler-agent
+      NamespaceId: !Ref AgentNamespace
+
+  StateDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      DnsConfig:
+        DnsRecords:
+          - TTL: 10
+            Type: A
+        NamespaceId: !Ref AgentNamespace
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+      Name: state-agent
+      NamespaceId: !Ref AgentNamespace
+
+  MutationDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      DnsConfig:
+        DnsRecords:
+          - TTL: 10
+            Type: A
+        NamespaceId: !Ref AgentNamespace
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+      Name: mutation-agent
+      NamespaceId: !Ref AgentNamespace
+
+  RepairDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      DnsConfig:
+        DnsRecords:
+          - TTL: 10
+            Type: A
+        NamespaceId: !Ref AgentNamespace
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+      Name: repair-agent
+      NamespaceId: !Ref AgentNamespace
+
+  ApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      HealthCheckEnabled: true
+      HealthCheckPath: /health
+      HealthCheckProtocol: HTTP
+      Matcher:
+        HttpCode: "200"
+      Port: 8000
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref Vpc
+
+  PublicApiLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides the only public entry point and terminates HTTPS for API clients.
+        must:
+          - HTTPS listener must use a valid ACM certificate
+          - HTTP traffic must redirect to HTTPS
+    Properties:
+      Scheme: internet-facing
+      SecurityGroups:
+        - !Ref LoadBalancerSecurityGroup
+      Subnets:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+      Type: application
+      LoadBalancerAttributes:
+        - Key: idle_timeout.timeout_seconds
+          Value: "150"
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: "true"
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Port: "443"
+            Protocol: HTTPS
+            StatusCode: HTTP_301
+      LoadBalancerArn: !Ref PublicApiLoadBalancer
+      Port: 80
+      Protocol: HTTP
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Metadata:
+      guard:
+        SuppressedRules:
+          - ELBV2_ACM_CERTIFICATE_REQUIRED
+      com.aws.cloudformation.Context:
+        why: HTTPS listener consumes a deployment-supplied regional ACM certificate ARN.
+        must:
+          - Keep CertificateArn constrained to an ACM certificate in this region
+    Properties:
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - TargetGroupArn: !Ref ApiTargetGroup
+          Type: forward
+      LoadBalancerArn: !Ref PublicApiLoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+
+  ApiTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the FastAPI control plane with Cognito, persistence, artifacts, and A2A routing.
+        must:
+          - Keep task networking private and runtime secrets out of plain environment values
+          - Use the dedicated API task role for Bedrock and S3 access
+    Properties:
+      RequiresCompatibilities:
+        - FARGATE
+      Cpu: "1024"
+      Memory: "2048"
+      ExecutionRoleArn: !GetAtt ApiTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt ApiTaskRole.Arn
+      NetworkMode: awsvpc
+      ContainerDefinitions:
+        - Name: buddy-api
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          Command:
+            - uvicorn
+            - backend.main:app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+            Interval: 30
+            Retries: 3
+            StartPeriod: 30
+            Timeout: 5
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: AUTH_ENABLED
+              Value: "true"
+            - Name: COGNITO_REGION
+              Value: !Ref AWS::Region
+            - Name: COGNITO_USER_POOL_ID
+              Value: !Ref CognitoUserPool
+            - Name: COGNITO_APP_CLIENT_ID
+              Value: !Ref CognitoUserPoolClient
+            - Name: DB_HOST
+              Value: !GetAtt Database.Endpoint.Address
+            - Name: DB_PORT
+              Value: !GetAtt Database.Endpoint.Port
+            - Name: DB_NAME
+              Value: buddy
+            - Name: DB_USERNAME
+              Value: buddy
+            - Name: REDIS_HOST
+              Value: !GetAtt Redis.PrimaryEndPoint.Address
+            - Name: REDIS_PORT
+              Value: !GetAtt Redis.PrimaryEndPoint.Port
+            - Name: REDIS_TLS
+              Value: "true"
+            - Name: S3_ARTIFACT_BUCKET
+              Value: !Ref ArtifactBucket
+            - Name: A2A_COMPILER_URL
+              Value: http://compiler-agent.buddy.local:8001
+            - Name: A2A_STATE_URL
+              Value: http://state-agent.buddy.local:8001
+            - Name: A2A_MUTATION_URL
+              Value: http://mutation-agent.buddy.local:8001
+            - Name: A2A_REPAIR_URL
+              Value: http://repair-agent.buddy.local:8001
+          Secrets:
+            - Name: DB_PASSWORD
+              ValueFrom: !Sub "${DatabaseSecret}:password::"
+            - Name: REDIS_PASSWORD
+              ValueFrom: !Ref RedisSecret
+            - Name: A2A_SERVICE_TOKEN
+              ValueFrom: !Ref A2AServiceSecret
+            - Name: METRICS_BEARER_TOKEN
+              ValueFrom: !Ref MetricsSecret
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ApiLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: api
+
+  ApiService:
+    Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps the public API on private subnets and registers it only with the TLS ALB.
+        must:
+          - Maintain private task addresses and ALB-only ingress
+    DependsOn:
+      - HttpsListener
+    Properties:
+      Cluster: !Ref EcsCluster
+      DesiredCount: 2
+      LaunchType: FARGATE
+      TaskDefinition: !Ref ApiTaskDefinition
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 50
+        MaximumPercent: 200
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref ApiSecurityGroup
+          Subnets:
+            - !Ref PrivateSubnetA
+            - !Ref PrivateSubnetB
+      LoadBalancers:
+        - ContainerName: buddy-api
+          ContainerPort: 8000
+          TargetGroupArn: !Ref ApiTargetGroup
+
+  CompilerTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the independently scalable AppSpec compiler specialist.
+        must:
+          - Keep the service private and use the shared A2A service credential
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt AgentTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt AgentTaskRole.Arn
+      NetworkMode: awsvpc
+      ContainerDefinitions:
+        - Name: buddy-agent
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8001
+              Protocol: tcp
+          Command: [uvicorn, backend.a2a.server:app, --host, 0.0.0.0, --port, "8001"]
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/.well-known/agent-card.json', timeout=2)"
+            Interval: 30
+            Retries: 3
+            StartPeriod: 30
+            Timeout: 5
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: AUTH_ENABLED
+              Value: "true"
+            - Name: STRANDS_AGENT_ROLE
+              Value: compiler
+            - Name: A2A_PUBLIC_URL
+              Value: http://compiler-agent.buddy.local:8001
+          Secrets:
+            - Name: A2A_SERVICE_TOKEN
+              ValueFrom: !Ref A2AServiceSecret
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AgentLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: compiler
+
+  StateTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the independently scalable DOM-state specialist.
+        must:
+          - Keep the service private and use the shared A2A service credential
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt AgentTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt AgentTaskRole.Arn
+      NetworkMode: awsvpc
+      ContainerDefinitions:
+        - Name: buddy-agent
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8001
+              Protocol: tcp
+          Command: [uvicorn, backend.a2a.server:app, --host, 0.0.0.0, --port, "8001"]
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/.well-known/agent-card.json', timeout=2)"
+            Interval: 30
+            Retries: 3
+            StartPeriod: 30
+            Timeout: 5
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: AUTH_ENABLED
+              Value: "true"
+            - Name: STRANDS_AGENT_ROLE
+              Value: state
+            - Name: A2A_PUBLIC_URL
+              Value: http://state-agent.buddy.local:8001
+          Secrets:
+            - Name: A2A_SERVICE_TOKEN
+              ValueFrom: !Ref A2AServiceSecret
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AgentLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: state
+
+  MutationTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the independently scalable UI-mutation specialist.
+        must:
+          - Keep the service private and use the shared A2A service credential
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt AgentTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt AgentTaskRole.Arn
+      NetworkMode: awsvpc
+      ContainerDefinitions:
+        - Name: buddy-agent
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8001
+              Protocol: tcp
+          Command: [uvicorn, backend.a2a.server:app, --host, 0.0.0.0, --port, "8001"]
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/.well-known/agent-card.json', timeout=2)"
+            Interval: 30
+            Retries: 3
+            StartPeriod: 30
+            Timeout: 5
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: AUTH_ENABLED
+              Value: "true"
+            - Name: STRANDS_AGENT_ROLE
+              Value: mutation
+            - Name: A2A_PUBLIC_URL
+              Value: http://mutation-agent.buddy.local:8001
+          Secrets:
+            - Name: A2A_SERVICE_TOKEN
+              ValueFrom: !Ref A2AServiceSecret
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AgentLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: mutation
+
+  RepairTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the independently scalable runtime-repair specialist.
+        must:
+          - Keep the service private and use the shared A2A service credential
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt AgentTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt AgentTaskRole.Arn
+      NetworkMode: awsvpc
+      ContainerDefinitions:
+        - Name: buddy-agent
+          Image: !Ref ImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8001
+              Protocol: tcp
+          Command: [uvicorn, backend.a2a.server:app, --host, 0.0.0.0, --port, "8001"]
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/.well-known/agent-card.json', timeout=2)"
+            Interval: 30
+            Retries: 3
+            StartPeriod: 30
+            Timeout: 5
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: AUTH_ENABLED
+              Value: "true"
+            - Name: STRANDS_AGENT_ROLE
+              Value: repair
+            - Name: A2A_PUBLIC_URL
+              Value: http://repair-agent.buddy.local:8001
+          Secrets:
+            - Name: A2A_SERVICE_TOKEN
+              ValueFrom: !Ref A2AServiceSecret
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AgentLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: repair
+
+  CompilerService:
+    Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deploys the compiler task independently and registers its private A2A DNS name.
+        must:
+          - Do not attach a public IP or public load balancer
+    Properties:
+      Cluster: !Ref EcsCluster
+      DesiredCount: 1
+      LaunchType: FARGATE
+      TaskDefinition: !Ref CompilerTaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref AgentSecurityGroup
+          Subnets:
+            - !Ref PrivateSubnetA
+            - !Ref PrivateSubnetB
+      ServiceRegistries:
+        - RegistryArn: !GetAtt CompilerDiscovery.Arn
+
+  StateService:
+    Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deploys the state task independently and registers its private A2A DNS name.
+        must:
+          - Do not attach a public IP or public load balancer
+    Properties:
+      Cluster: !Ref EcsCluster
+      DesiredCount: 1
+      LaunchType: FARGATE
+      TaskDefinition: !Ref StateTaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref AgentSecurityGroup
+          Subnets:
+            - !Ref PrivateSubnetA
+            - !Ref PrivateSubnetB
+      ServiceRegistries:
+        - RegistryArn: !GetAtt StateDiscovery.Arn
+
+  MutationService:
+    Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deploys the mutation task independently and registers its private A2A DNS name.
+        must:
+          - Do not attach a public IP or public load balancer
+    Properties:
+      Cluster: !Ref EcsCluster
+      DesiredCount: 1
+      LaunchType: FARGATE
+      TaskDefinition: !Ref MutationTaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref AgentSecurityGroup
+          Subnets:
+            - !Ref PrivateSubnetA
+            - !Ref PrivateSubnetB
+      ServiceRegistries:
+        - RegistryArn: !GetAtt MutationDiscovery.Arn
+
+  RepairService:
+    Type: AWS::ECS::Service
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deploys the repair task independently and registers its private A2A DNS name.
+        must:
+          - Do not attach a public IP or public load balancer
+    Properties:
+      Cluster: !Ref EcsCluster
+      DesiredCount: 1
+      LaunchType: FARGATE
+      TaskDefinition: !Ref RepairTaskDefinition
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref AgentSecurityGroup
+          Subnets:
+            - !Ref PrivateSubnetA
+            - !Ref PrivateSubnetB
+      ServiceRegistries:
+        - RegistryArn: !GetAtt RepairDiscovery.Arn
+
+Outputs:
+  ApiUrl:
+    Description: Public HTTPS API endpoint.
+    Value: !Sub "https://${PublicApiLoadBalancer.DNSName}"
+  CognitoUserPoolId:
+    Description: Cognito user pool ID used by the API.
+    Value: !Ref CognitoUserPool
+  CognitoAppClientId:
+    Description: Public Cognito app client ID.
+    Value: !Ref CognitoUserPoolClient
+  ArtifactBucketName:
+    Description: Private, encrypted, versioned artifact bucket name.
+    Value: !Ref ArtifactBucket
+  DatabaseEndpoint:
+    Description: Private PostgreSQL endpoint.
+    Value: !GetAtt Database.Endpoint.Address

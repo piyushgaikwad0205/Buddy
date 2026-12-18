@@ -1,3 +1,7 @@
+import asyncio
+import logging
+import time
+import uuid
 from typing import Any
 
 from strands import Agent, tool
@@ -10,12 +14,45 @@ from backend.schemas.agents import (
     SPECIALIST_OUTPUT_MODELS,
 )
 
+logger = logging.getLogger(__name__)
+ORCHESTRATOR_EXECUTION_TIMEOUT_SECONDS = 110
 
 def create_orchestrator_agent(
     selected_results: list[OrchestrationResult],
+    dispatch_attempts: list[AgentRole],
+    execution_id: str,
 ) -> Agent:
     async def dispatch(role: AgentRole, task: str) -> dict[str, Any]:
-        result = await invoke_specialist(role, task)
+        dispatch_attempts.append(role)
+        if len(dispatch_attempts) > 1:
+            logger.error(
+                "orchestrator_multiple_delegations_rejected",
+                extra={
+                    "execution_id": execution_id,
+                    "specialist": role.value,
+                    "delegation_count": len(dispatch_attempts),
+                },
+            )
+            raise RuntimeError("Root orchestrator may delegate exactly once.")
+
+        started = time.perf_counter()
+        logger.info(
+            "orchestrator_delegation_started",
+            extra={"execution_id": execution_id, "specialist": role.value},
+        )
+        try:
+            result = await invoke_specialist(role, task)
+        except Exception:
+            logger.exception(
+                "orchestrator_delegation_failed",
+                extra={
+                    "execution_id": execution_id,
+                    "specialist": role.value,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                },
+            )
+            raise
+
         expected_model = SPECIALIST_OUTPUT_MODELS[role]
         validated_result = expected_model.model_validate(result)
         orchestration_result = OrchestrationResult(
@@ -23,6 +60,14 @@ def create_orchestrator_agent(
             result=validated_result.model_dump(mode="json"),
         )
         selected_results.append(orchestration_result)
+        logger.info(
+            "orchestrator_delegation_completed",
+            extra={
+                "execution_id": execution_id,
+                "specialist": role.value,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
+        )
         return orchestration_result.model_dump(mode="json")
 
     @tool
@@ -73,7 +118,8 @@ def create_orchestrator_agent(
             "mutate_live_ui only to change the UI of an existing running app. "
             "Select repair_runtime only when diagnosing an existing runtime error. "
             "Do not confuse creating an app with state synchronization. Pass the "
-            "user's request and relevant context to the selected specialist."
+            "user's request and relevant context to the selected specialist. Never "
+            "call more than one tool, including after a tool returns an error."
         ),
         tools=[
             create_micro_app,
@@ -85,6 +131,7 @@ def create_orchestrator_agent(
         trace_attributes={
             "service.name": "buddy-backend",
             "agent.role": "orchestrator",
+            "orchestration.execution_id": execution_id,
         },
     )
 
@@ -93,17 +140,54 @@ async def orchestrate(prompt: str) -> OrchestrationResult:
     if not prompt.strip():
         raise ValueError("The orchestration request must not be blank.")
 
+    execution_id = str(uuid.uuid4())
+    started = time.perf_counter()
     selected_results: list[OrchestrationResult] = []
-    agent = create_orchestrator_agent(selected_results)
-    await agent.invoke_async(prompt)
+    dispatch_attempts: list[AgentRole] = []
+    logger.info(
+        "orchestrator_execution_started",
+        extra={"execution_id": execution_id},
+    )
 
-    if len(selected_results) != 1:
-        raise RuntimeError(
-            "Root orchestrator must delegate exactly once; "
-            f"it delegated {len(selected_results)} times."
+    try:
+        agent = create_orchestrator_agent(
+            selected_results,
+            dispatch_attempts,
+            execution_id,
         )
+        async with asyncio.timeout(ORCHESTRATOR_EXECUTION_TIMEOUT_SECONDS):
+            await agent.invoke_async(
+                prompt,
+                limits={"turns": 1, "output_tokens": 2048},
+            )
 
-    result = selected_results[0]
-    expected_model = SPECIALIST_OUTPUT_MODELS[result.specialist]
-    expected_model.model_validate(result.result)
+        if len(dispatch_attempts) != 1 or len(selected_results) != 1:
+            raise RuntimeError(
+                "Root orchestrator must delegate exactly once; "
+                f"it attempted {len(dispatch_attempts)} delegations and completed "
+                f"{len(selected_results)}."
+            )
+
+        result = selected_results[0]
+        expected_model = SPECIALIST_OUTPUT_MODELS[result.specialist]
+        expected_model.model_validate(result.result)
+    except Exception:
+        logger.exception(
+            "orchestrator_execution_failed",
+            extra={
+                "execution_id": execution_id,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
+        )
+        raise
+
+    logger.info(
+        "orchestrator_execution_completed",
+        extra={
+            "execution_id": execution_id,
+            "specialist": result.specialist.value,
+            "delegation_count": len(dispatch_attempts),
+            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        },
+    )
     return result

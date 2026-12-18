@@ -1,8 +1,16 @@
 strands-agents==1.70.0
 a2a-sdk[http-server]>=1.4.1,<2
+alembic>=1.13,<2
+aiosqlite>=0.20
+asyncpg>=0.29
 boto3>=1.34
 fastapi>=0.133
+httpx>=0.27,<1
+prometheus-client>=0.20,<1
 pydantic>=2
 opentelemetry-exporter-otlp-proto-http>=1.34,<2
+PyJWT[crypto]>=2.8,<3
 python-dotenv>=1.0
+redis>=5,<7
+SQLAlchemy[asyncio]>=2.0,<3
 uvicorn[standard]>=0.30

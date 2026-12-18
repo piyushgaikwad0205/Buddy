@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Buddy — AI App Compiler</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 18 22 12 16 6" />
+              <polyline points="8 6 2 12 8 18" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Buddy</h1>
+            <p class="brand-subtitle">Strands + Bedrock App Compiler</p>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <label class="url-field" for="backend-url">
+            <span class="sr-only">Backend URL</span>
+            <input
+              id="backend-url"
+              type="url"
+              value="http://127.0.0.1:8000"
+              spellcheck="false"
+              placeholder="http://127.0.0.1:8000"
+            />
+          </label>
+
+          <button id="check-health-btn" type="button" class="btn btn-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            <span>Check Status</span>
+          </button>
+
+          <div id="status-pill" class="status-pill status-unknown" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">Checking...</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="panel composer-panel" aria-label="Prompt Composer">
+          <div class="panel-header">
+            <h2>Prompt</h2>
+            <div class="mode-switch" role="group" aria-label="Agent Mode">
+              <button type="button" class="mode-btn active" data-mode="compiler" aria-pressed="true">
+                Compiler
+              </button>
+              <button type="button" class="mode-btn" data-mode="orchestrator" aria-pressed="false">
+                Orchestrator
+              </button>
+            </div>
+          </div>
+
+          <form id="prompt-form" class="composer-form">
+            <label for="prompt-input" class="field-label">Describe the micro-app to compile</label>
+            <textarea
+              id="prompt-input"
+              rows="6"
+              placeholder="Example: Create a habit tracker with a text input, an Add button, and a checklist of habits."
+              required
+            ></textarea>
+
+            <div class="starter-group">
+              <span class="starter-label">Quick prompts</span>
+              <div class="starter-list">
+                <button type="button" class="chip" data-prompt="Create a small welcome screen with a start button.">
+                  Welcome screen
+                </button>
+                <button type="button" class="chip" data-prompt="Build a quick daily task list with an input, an Add Task button, and a list of tasks.">
+                  Task list
+                </button>
+                <button type="button" class="chip" data-prompt="Create a feedback form with name input, comments textarea, subscribe checkbox, and submit button.">
+                  Feedback form
+                </button>
+              </div>
+            </div>
+
+            <div class="composer-actions">
+              <button id="generate-btn" type="submit" class="btn btn-primary">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span id="generate-btn-label">Compile AppSpec</span>
+              </button>
+              <span class="shortcut-hint">Ctrl + Enter</span>
+            </div>
+          </form>
+
+          <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+          <div class="system-meta" id="system-meta">
+            <div class="meta-row">
+              <span class="meta-key">Inference</span>
+              <span class="meta-val" id="meta-provider">—</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Model</span>
+              <span class="meta-val mono" id="meta-model">—</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">Region</span>
+              <span class="meta-val mono" id="meta-region">—</span>
+            </div>
+          </div>
+
+          <div class="history-section">
+            <div class="panel-subheader">
+              <h3>Recent Runs</h3>
+              <button id="clear-history-btn" type="button" class="link-btn">Clear</button>
+            </div>
+            <ul id="history-list" class="history-list">
+              <li class="history-empty">No runs yet.</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="panel output-panel" aria-label="Compiled Output">
+          <div class="panel-header">
+            <div class="tabs" role="tablist" aria-label="Output Views">
+              <button
+                id="tab-preview"
+                type="button"
+                role="tab"
+                class="tab active"
+                aria-selected="true"
+                aria-controls="view-preview"
+              >
+                Live Preview
+              </button>
+              <button
+                id="tab-json"
+                type="button"
+                role="tab"
+                class="tab"
+                aria-selected="false"
+                aria-controls="view-json"
+              >
+                AppSpec JSON
+              </button>
+            </div>
+
+            <div class="output-actions">
+              <button id="reset-state-btn" type="button" class="btn btn-secondary btn-sm" disabled>
+                Reset State
+              </button>
+              <button id="copy-json-btn" type="button" class="btn btn-secondary btn-sm" disabled>
+                Copy JSON
+              </button>
+            </div>
+          </div>
+
+          <div id="view-preview" class="tab-view active" role="tabpanel" aria-labelledby="tab-preview">
+            <div class="preview-split">
+              <div class="preview-stage" id="preview-stage">
+                <div class="empty-state">
+                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M9 9h6v6H9z" />
+                  </svg>
+                  <h3>Ready to compile</h3>
+                  <p>Enter a prompt on the left and click <strong>Compile AppSpec</strong> to generate and interact with a live micro-app.</p>
+                </div>
+              </div>
+
+              <aside class="state-inspector" aria-label="Runtime State Inspector">
+                <div class="inspector-header">
+                  <h3>Runtime State</h3>
+                  <span id="spec-meta-badge" class="badge">Idle</span>
+                </div>
+                <pre id="state-json" class="code-block">{}</pre>
+              </aside>
+            </div>
+          </div>
+
+          <div id="view-json" class="tab-view" role="tabpanel" aria-labelledby="tab-json">
+            <pre id="raw-json" class="code-block full-code">No AppSpec generated yet.</pre>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

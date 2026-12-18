@@ -74,11 +74,17 @@ class PhaseOneApiTests(unittest.TestCase):
             exc_info=None,
         )
         record.request_id = "12345678-1234-5678-1234-567812345678"
+        record.execution_id = "exec-123"
+        record.specialist = "compiler"
+        record.delegation_count = 1
         entry = json.loads(JsonFormatter().format(record))
         self.assertEqual(entry["message"], "http_request")
         self.assertEqual(
             entry["request_id"], "12345678-1234-5678-1234-567812345678"
         )
+        self.assertEqual(entry["execution_id"], "exec-123")
+        self.assertEqual(entry["specialist"], "compiler")
+        self.assertEqual(entry["delegation_count"], 1)
 
     def test_json_log_omits_exception_message(self) -> None:
         exception = RuntimeError("sensitive exception details")

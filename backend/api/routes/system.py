@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from backend.core.auth import Principal, require_principal
 from backend.core.settings import (
     get_aws_region,
     get_bedrock_model_id,
@@ -26,7 +27,9 @@ async def system_info() -> dict[str, str | None]:
 
 @router.get("/agents", include_in_schema=False)
 @router.get("/api/v1/agents")
-async def agents() -> dict[str, object]:
+async def agents(
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
     configured_urls = get_configured_specialist_urls()
     return {
         "framework": "Strands Agents",
