@@ -1,12 +1,7 @@
-from botocore.config import Config
 from strands import Agent
-from strands.models import BedrockModel
 
-import boto3
-
-from backend.schemas import AgentRole, SPECIALIST_OUTPUT_MODELS, StrictModel
-from backend.settings import get_aws_region, get_bedrock_model_id
-from backend.telemetry import configure_tracing
+from backend.agents.model_factory import create_bedrock_model
+from backend.schemas.agents import AgentRole, SPECIALIST_OUTPUT_MODELS, StrictModel
 
 
 SPECIALIST_INSTRUCTIONS: dict[AgentRole, str] = {
@@ -30,27 +25,6 @@ SPECIALIST_INSTRUCTIONS: dict[AgentRole, str] = {
         "for risky actions."
     ),
 }
-
-
-def create_bedrock_model(max_tokens: int = 1024) -> BedrockModel:
-    configure_tracing()
-    region = get_aws_region()
-    if not region:
-        raise RuntimeError(
-            "AWS region is not configured. Set BEDROCK_REGION, AWS_REGION, "
-            "or AWS_DEFAULT_REGION."
-        )
-
-    return BedrockModel(
-        model_id=get_bedrock_model_id(),
-        boto_session=boto3.Session(region_name=region),
-        max_tokens=max_tokens,
-        temperature=0.2,
-        streaming=False,
-        boto_client_config=Config(
-            retries={"max_attempts": 5, "mode": "adaptive"}
-        ),
-    )
 
 
 def create_specialist_agent(role: AgentRole) -> Agent:

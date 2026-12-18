@@ -3,10 +3,8 @@ import uuid
 from a2a.client import ClientConfig, create_client
 from a2a.helpers.proto_helpers import get_message_text
 from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
-from pydantic import BaseModel
-
-from backend.schemas import AgentRole, SPECIALIST_OUTPUT_MODELS, StrictModel
-from backend.settings import get_specialist_url
+from backend.core.settings import get_specialist_url
+from backend.schemas.agents import AgentRole, SPECIALIST_OUTPUT_MODELS, StrictModel
 
 
 async def invoke_specialist(

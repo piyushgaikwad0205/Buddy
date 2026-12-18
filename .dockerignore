@@ -1,0 +1,7 @@
+.git
+.venv
+.agents
+.env*
+**/__pycache__
+**/*.py[cod]
+tests

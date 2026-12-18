@@ -1,0 +1,1 @@
+"""Buddy backend application package."""

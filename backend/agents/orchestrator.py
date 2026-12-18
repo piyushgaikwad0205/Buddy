@@ -2,9 +2,13 @@ from typing import Any
 
 from strands import Agent, tool
 
-from backend.agent import create_bedrock_model
-from backend.a2a_client import invoke_specialist
-from backend.schemas import AgentRole, OrchestrationResult, SPECIALIST_OUTPUT_MODELS
+from backend.a2a.client import invoke_specialist
+from backend.agents.model_factory import create_bedrock_model
+from backend.schemas.agents import (
+    AgentRole,
+    OrchestrationResult,
+    SPECIALIST_OUTPUT_MODELS,
+)
 
 
 def create_orchestrator_agent(

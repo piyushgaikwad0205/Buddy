@@ -25,9 +25,9 @@ from a2a.types import (
 )
 from fastapi import FastAPI
 
-from backend.agent import run_specialist
-from backend.schemas import AgentRole
-from backend.settings import get_a2a_public_url, get_specialist_role
+from backend.agents.specialist import run_specialist
+from backend.core.settings import get_a2a_public_url, get_specialist_role
+from backend.schemas.agents import AgentRole
 
 logger = logging.getLogger(__name__)
 

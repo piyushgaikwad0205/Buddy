@@ -1,8 +1,11 @@
 import os
 
 import boto3
+from dotenv import load_dotenv
 
-from backend.schemas import AgentRole
+from backend.schemas.agents import AgentRole
+
+load_dotenv()
 
 
 def get_aws_region() -> str | None:
