@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from backend.core.coordination import RedisCoordination
 from backend.core.settings import get_artifact_bucket
@@ -8,9 +8,18 @@ from backend.db.repositories import (
     SQLAlchemyMutationRepository,
     SQLAlchemyStateRepository,
 )
+from backend.db.notebook_repositories import (
+    InMemoryNotebookRepository,
+    SQLAlchemyNotebookRepository,
+)
 from backend.db.session import Database
 from backend.services.artifact_service import S3ArtifactStore
 from backend.services.mutation_service import MutationService
+from backend.services.notebook_rag import (
+    BedrockKnowledgeBaseService,
+    S3NotebookSourceStore,
+)
+from backend.services.notebook_service import NotebookService
 from backend.services.run_service import AgentRunService, DiagnosticService
 from backend.services.state_service import StateService
 
@@ -22,8 +31,10 @@ class RuntimeServices:
     mutations: MutationService
     states: StateService
     artifacts: S3ArtifactStore | None
+    notebooks: NotebookService
     runs: AgentRunService
     diagnostics: DiagnosticService
+    local_source_texts: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def create(cls) -> "RuntimeServices":
@@ -33,6 +44,7 @@ class RuntimeServices:
             states = StateService()
             runs = AgentRunService()
             diagnostics = DiagnosticService()
+            notebook_repository = InMemoryNotebookRepository()
         else:
             mutations = MutationService(
                 SQLAlchemyMutationRepository(database.sessions)
@@ -44,15 +56,22 @@ class RuntimeServices:
             diagnostics = DiagnosticService(
                 SQLAlchemyDiagnosticRepository(database.sessions)
             )
+            notebook_repository = SQLAlchemyNotebookRepository(database.sessions)
 
         bucket = get_artifact_bucket()
         artifacts = S3ArtifactStore(bucket) if bucket else None
+        notebooks = NotebookService(
+            repository=notebook_repository,
+            source_store=S3NotebookSourceStore.from_environment(),
+            knowledge_base=BedrockKnowledgeBaseService.from_environment(),
+        )
         return cls(
             database=database,
             coordination=RedisCoordination.from_environment(),
             mutations=mutations,
             states=states,
             artifacts=artifacts,
+            notebooks=notebooks,
             runs=runs,
             diagnostics=diagnostics,
         )

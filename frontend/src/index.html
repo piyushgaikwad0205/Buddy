@@ -3,198 +3,539 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Buddy — AI App Compiler</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <title>Buddy — My notebooks</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="16 18 22 12 16 6" />
-              <polyline points="8 6 2 12 8 18" />
-            </svg>
-          </div>
-          <div>
-            <h1 class="brand-title">Buddy</h1>
-            <p class="brand-subtitle">Strands + Bedrock App Compiler</p>
-          </div>
-        </div>
+    <div id="app" class="app-root">
+      <!-- ==================== HOME PAGE: MY NOTEBOOKS ==================== -->
+      <section id="screen-home" class="screen screen-home active" aria-label="My notebooks">
+        <header class="topbar">
+          <div class="topbar-inner">
+            <div class="topbar-left">
+              <a href="#home" class="brand-link" aria-label="Buddy Home">
+                <img src="assets/Buddylogo.png" alt="Buddy" class="brand-logo" />
+              </a>
 
-        <div class="topbar-controls">
-          <label class="url-field" for="backend-url">
-            <span class="sr-only">Backend URL</span>
-            <input
-              id="backend-url"
-              type="url"
-              value="http://127.0.0.1:8000"
-              spellcheck="false"
-              placeholder="http://127.0.0.1:8000"
-            />
-          </label>
+              <nav class="main-nav" aria-label="Primary">
+                <button type="button" class="nav-pill" data-nav="all">All</button>
+                <button type="button" class="nav-pill active" data-nav="notebooks" aria-current="page">
+                  My notebooks
+                </button>
+                <button type="button" class="nav-pill" data-nav="discover">Discover</button>
+                <button type="button" class="nav-pill" data-nav="collections">Collections</button>
+              </nav>
+            </div>
 
-          <button id="check-health-btn" type="button" class="btn btn-secondary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="23 4 23 10 17 10" />
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-            </svg>
-            <span>Check Status</span>
-          </button>
+            <div class="topbar-right">
+              <label class="search-pill" for="home-search">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input id="home-search" type="search" placeholder="Search notebooks" aria-label="Search notebooks" />
+              </label>
 
-          <div id="status-pill" class="status-pill status-unknown" role="status" aria-live="polite">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="status-text">Checking...</span>
-          </div>
-        </div>
-      </header>
-
-      <main class="workspace">
-        <section class="panel composer-panel" aria-label="Prompt Composer">
-          <div class="panel-header">
-            <h2>Prompt</h2>
-            <div class="mode-switch" role="group" aria-label="Agent Mode">
-              <button type="button" class="mode-btn active" data-mode="compiler" aria-pressed="true">
-                Compiler
-              </button>
-              <button type="button" class="mode-btn" data-mode="orchestrator" aria-pressed="false">
-                Orchestrator
+              <button
+                type="button"
+                id="settings-btn"
+                class="icon-square-btn"
+                aria-label="Settings and backend status"
+                title="Settings &amp; Backend Status"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
               </button>
             </div>
           </div>
+        </header>
 
-          <form id="prompt-form" class="composer-form">
-            <label for="prompt-input" class="field-label">Describe the micro-app to compile</label>
-            <textarea
-              id="prompt-input"
-              rows="6"
-              placeholder="Example: Create a habit tracker with a text input, an Add button, and a checklist of habits."
-              required
-            ></textarea>
+        <main class="home-main">
+          <div class="hero-row">
+            <div class="hero-copy">
+              <div class="eyebrow">YOUR LIBRARY</div>
+              <h1 class="page-title">My notebooks</h1>
+              <p class="page-subtitle">Organize your sources and pick up where you left off.</p>
+            </div>
 
-            <div class="starter-group">
-              <span class="starter-label">Quick prompts</span>
-              <div class="starter-list">
-                <button type="button" class="chip" data-prompt="Create a small welcome screen with a start button.">
-                  Welcome screen
+            <button type="button" id="new-notebook-btn" class="btn-new-notebook">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>NEW NOTEBOOK</span>
+            </button>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="toolbar-left">
+              <h2 id="section-heading" class="section-heading">All notebooks</h2>
+              <span id="notebook-count-pill" class="count-pill">5</span>
+            </div>
+
+            <div class="toolbar-right">
+              <button type="button" id="sort-btn" class="sort-btn" aria-label="Sort notebooks">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <line x1="4" y1="6" x2="20" y2="6" />
+                  <line x1="4" y1="12" x2="14" y2="12" />
+                  <line x1="4" y1="18" x2="9" y2="18" />
+                </svg>
+                <span id="sort-label">Sort by</span>
+              </button>
+
+              <div class="view-toggle" role="group" aria-label="View mode">
+                <button type="button" id="view-grid-btn" class="view-btn active" aria-pressed="true" aria-label="Grid view">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                  </svg>
                 </button>
-                <button type="button" class="chip" data-prompt="Build a quick daily task list with an input, an Add Task button, and a list of tasks.">
-                  Task list
-                </button>
-                <button type="button" class="chip" data-prompt="Create a feedback form with name input, comments textarea, subscribe checkbox, and submit button.">
-                  Feedback form
+                <button type="button" id="view-list-btn" class="view-btn" aria-pressed="false" aria-label="List view">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="8" y1="6" x2="21" y2="6" />
+                    <line x1="8" y1="12" x2="21" y2="12" />
+                    <line x1="8" y1="18" x2="21" y2="18" />
+                    <circle cx="4" cy="6" r="1" fill="currentColor" />
+                    <circle cx="4" cy="12" r="1" fill="currentColor" />
+                    <circle cx="4" cy="18" r="1" fill="currentColor" />
+                  </svg>
                 </button>
               </div>
             </div>
+          </div>
 
-            <div class="composer-actions">
-              <button id="generate-btn" type="submit" class="btn btn-primary">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polygon points="5 3 19 12 5 21 5 3" />
+          <div id="notebook-grid" class="notebook-grid"></div>
+        </main>
+      </section>
+
+      <!-- ==================== WORKSPACE SCREEN (3-COLUMN) ==================== -->
+      <section id="screen-workspace" class="screen screen-workspace" aria-label="Notebook workspace">
+        <header class="ws-topbar">
+          <div class="ws-topbar-left">
+            <img src="assets/Buddylogo.png" alt="Buddy" class="ws-logo" />
+            <button type="button" id="back-home-btn" class="ws-back-btn" aria-label="Back to My notebooks" title="Back to My notebooks">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+            <div class="ws-title-group">
+              <span class="ws-eyebrow">MY NOTEBOOKS</span>
+              <h1 id="workspace-title" class="ws-title">AI Chatbots and E-commerce Conversion Strategies 2026</h1>
+            </div>
+          </div>
+
+          <div class="ws-topbar-right">
+            <button type="button" id="ws-create-notebook-btn" class="btn-ws-create">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>Create notebook</span>
+            </button>
+
+            <button type="button" id="ws-share-btn" class="btn-ws-share">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                <polyline points="16 6 12 2 8 6" />
+                <line x1="12" y1="2" x2="12" y2="15" />
+              </svg>
+              <span>Share</span>
+            </button>
+
+            <button type="button" class="ws-icon-btn" aria-label="Notebook options" title="More options">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.8" />
+                <circle cx="12" cy="12" r="1.8" />
+                <circle cx="12" cy="19" r="1.8" />
+              </svg>
+            </button>
+
+            <button type="button" id="ws-settings-btn" class="ws-icon-btn" aria-label="Settings and backend status" title="Settings &amp; Backend Status">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+
+            <span class="pro-badge">PRO</span>
+
+            <button type="button" class="ws-icon-btn" aria-label="Apps" title="Apps">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="5" r="1.8" /><circle cx="12" cy="5" r="1.8" /><circle cx="19" cy="5" r="1.8" />
+                <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+                <circle cx="5" cy="19" r="1.8" /><circle cx="12" cy="19" r="1.8" /><circle cx="19" cy="19" r="1.8" />
+              </svg>
+            </button>
+
+            <button type="button" id="ws-exit-btn" class="ws-icon-btn" aria-label="Exit to My notebooks" title="Exit to My notebooks">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="ws-workspace">
+          <!-- LEFT COLUMN: SOURCES -->
+          <aside class="ws-card sources-card" aria-label="Sources">
+            <div class="sources-card-header">
+              <div class="sources-title-row">
+                <h2>Sources</h2>
+                <span id="sources-count-badge" class="lime-count-pill">9</span>
+              </div>
+              <button type="button" class="ws-ghost-icon" aria-label="Toggle sources panel">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <line x1="9" y1="3" x2="9" y2="21" />
                 </svg>
-                <span id="generate-btn-label">Compile AppSpec</span>
               </button>
-              <span class="shortcut-hint">Ctrl + Enter</span>
+            </div>
+
+            <div class="sources-btn-row">
+              <button type="button" id="add-source-btn" class="btn-sources-primary">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Add sources</span>
+              </button>
+              <button type="button" id="create-note-btn" class="btn-sources-secondary">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Create note</span>
+              </button>
+            </div>
+
+            <div class="web-search-box">
+              <div class="web-search-label">Search the web for new sources</div>
+              <div class="web-search-controls">
+                <div class="web-pills">
+                  <button type="button" class="mini-pill">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" />
+                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                    </svg>
+                    <span>Web</span>
+                    <span class="caret">▾</span>
+                  </button>
+                  <button type="button" class="mini-pill">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z" />
+                    </svg>
+                    <span>Fast Research</span>
+                    <span class="caret">▾</span>
+                  </button>
+                </div>
+                <button type="button" id="web-research-go" class="mini-arrow-btn" aria-label="Run web research">→</button>
+              </div>
+            </div>
+
+            <div class="select-all-row">
+              <div class="select-all-icons" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="17" x2="14" y2="17"/></svg>
+              </div>
+              <label class="select-all-toggle">
+                <span>Select all</span>
+                <input type="checkbox" id="select-all-checkbox" checked />
+              </label>
+            </div>
+
+            <ul id="sources-list" class="ws-sources-list"></ul>
+          </aside>
+
+          <!-- CENTER COLUMN: NOTEBOOK CHAT -->
+          <main class="ws-card chat-card" aria-label="Notebook chat">
+            <div class="chat-top-bar">
+              <div class="chat-badge">
+                <span class="chat-badge-icon" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" />
+                  </svg>
+                </span>
+                <span>NOTEBOOK CHAT</span>
+              </div>
+
+              <button
+                type="button"
+                id="voice-toggle-btn"
+                class="voice-toggle-pill"
+                aria-pressed="false"
+                title="Auto-speak Buddy replies"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+                <span id="voice-toggle-label">Voice: Off</span>
+              </button>
+            </div>
+
+            <div id="chat-messages" class="ws-chat-stream" aria-live="polite"></div>
+
+            <div id="chat-error" class="chat-error hidden" role="alert"></div>
+
+            <div class="ws-composer-wrap">
+              <form id="chat-form" class="ws-composer-box">
+                <button type="button" class="composer-tune-btn" aria-label="Chat options" title="Toggle Compiler / Orchestrator mode">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" />
+                    <line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" />
+                    <line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" />
+                    <line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" />
+                  </svg>
+                </button>
+                <input
+                  id="chat-input"
+                  type="text"
+                  placeholder="Ask a question or create something"
+                  autocomplete="off"
+                  required
+                />
+                <span id="composer-sources-pill" class="composer-sources-pill">9 sources</span>
+                <button type="button" id="mic-btn" class="composer-mic-btn" aria-label="Speak with microphone" title="Speak with microphone">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="23" />
+                    <line x1="8" y1="23" x2="16" y2="23" />
+                  </svg>
+                </button>
+                <button type="submit" id="chat-send-btn" class="composer-send-btn" aria-label="Send">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="19" x2="12" y2="5" />
+                    <polyline points="5 12 12 5 19 12" />
+                  </svg>
+                </button>
+              </form>
+              <p class="ws-disclaimer">Buddy Notebook can make mistakes, so double-check it.</p>
+            </div>
+          </main>
+
+          <!-- RIGHT COLUMN: CANVAS + STUDIO -->
+          <aside class="ws-right-col" aria-label="Canvas and Studio">
+            <section class="ws-card canvas-card" aria-label="Canvas">
+              <div class="ws-right-header">
+                <h2>Canvas</h2>
+                <button type="button" id="expand-canvas-btn" class="ws-ghost-icon" aria-label="Expand canvas">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                </button>
+              </div>
+              <div id="canvas-surface" class="canvas-surface"></div>
+            </section>
+
+            <section class="ws-card studio-card" aria-label="Studio">
+              <div class="ws-right-header">
+                <h2>Studio</h2>
+                <button type="button" class="ws-ghost-icon" aria-label="Toggle studio panel">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <line x1="15" y1="3" x2="15" y2="21" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="studio-grid">
+                <button type="button" class="studio-tile tile-sky" data-tool="Audio Overview">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  </svg>
+                  <span class="tile-label">Audio Overview <em class="new-tag">New!</em></span>
+                </button>
+
+                <button type="button" class="studio-tile tile-coral" data-tool="Slide Deck">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="14" rx="2" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                  </svg>
+                  <span class="tile-label">Slide Deck</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-lime" data-tool="Video Overview">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <rect x="2" y="6" width="14" height="12" rx="2" />
+                    <polygon points="16 10 22 7 22 17 16 14 16 10" />
+                  </svg>
+                  <span class="tile-label">Video Overview</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-lavender" data-tool="Mind Map">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <circle cx="5" cy="6" r="2" /><circle cx="19" cy="6" r="2" />
+                    <circle cx="5" cy="18" r="2" /><circle cx="19" cy="18" r="2" />
+                    <line x1="9.5" y1="10" x2="6.5" y2="7.5" /><line x1="14.5" y1="10" x2="17.5" y2="7.5" />
+                    <line x1="9.5" y1="14" x2="6.5" y2="16.5" /><line x1="14.5" y1="14" x2="17.5" y2="16.5" />
+                  </svg>
+                  <span class="tile-label">Mind Map</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-coral-soft" data-tool="Reports">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                  </svg>
+                  <span class="tile-label">Reports</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-honey" data-tool="Flashcards">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <rect x="3" y="6" width="15" height="13" rx="2" />
+                    <path d="M7 3h13a2 2 0 0 1 2 2v11" />
+                  </svg>
+                  <span class="tile-label">Flashcards</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-sky-soft" data-tool="Quiz">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
+                    <path d="M9 12l2 2 4-4" />
+                  </svg>
+                  <span class="tile-label">Quiz</span>
+                </button>
+
+                <button type="button" class="studio-tile tile-honey-soft" data-tool="Infographic">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="18" y1="20" x2="18" y2="10" />
+                    <line x1="12" y1="20" x2="12" y2="4" />
+                    <line x1="6" y1="20" x2="6" y2="14" />
+                  </svg>
+                  <span class="tile-label">Infographic</span>
+                </button>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== MODAL: ADD SOURCES (NOTEBOOKLM STYLE) ==================== -->
+    <div id="add-sources-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-sources-title">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <h2 id="add-sources-title">Add sources</h2>
+          <button type="button" class="icon-square-btn close-modal-btn" data-close="add-sources-modal" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <div class="source-tabs" role="tablist" aria-label="Source types">
+            <button type="button" role="tab" class="source-tab active" data-src-tab="file" aria-selected="true">Upload files</button>
+            <button type="button" role="tab" class="source-tab" data-src-tab="url" aria-selected="false">Website URL</button>
+            <button type="button" role="tab" class="source-tab" data-src-tab="text" aria-selected="false">Copied text</button>
+          </div>
+
+          <div id="src-pane-file" class="src-pane active">
+            <label id="file-dropzone" class="dropzone" for="source-file-input">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span class="dropzone-title">Click to choose files or drag &amp; drop</span>
+              <span class="dropzone-sub">Supports .txt, .md, .csv, .json, .html</span>
+              <input id="source-file-input" type="file" multiple accept=".txt,.md,.csv,.json,.html,.htm,.log" class="sr-only" />
+            </label>
+          </div>
+
+          <form id="src-pane-url" class="src-pane">
+            <label class="field-label" for="source-url-input">Website URL</label>
+            <input id="source-url-input" type="url" class="text-input" placeholder="https://example.com/article" required />
+            <label class="field-label" for="source-url-title">Title (optional)</label>
+            <input id="source-url-title" type="text" class="text-input" placeholder="e.g., E-commerce AI Report" />
+            <div class="modal-footer">
+              <button type="submit" class="btn-new-notebook btn-sm">Add website</button>
             </div>
           </form>
 
-          <div id="error-banner" class="error-banner hidden" role="alert"></div>
+          <form id="src-pane-text" class="src-pane">
+            <label class="field-label" for="source-text-title">Source title</label>
+            <input id="source-text-title" type="text" class="text-input" placeholder="e.g., Lecture Notes" required />
+            <label class="field-label" for="source-text-content">Paste text</label>
+            <textarea id="source-text-content" class="text-input text-area-lg" rows="5" placeholder="Paste your notes, transcript, or research text..." required></textarea>
+            <div class="modal-footer">
+              <button type="submit" class="btn-new-notebook btn-sm">Insert text</button>
+            </div>
+          </form>
 
-          <div class="system-meta" id="system-meta">
-            <div class="meta-row">
-              <span class="meta-key">Inference</span>
-              <span class="meta-val" id="meta-provider">—</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-key">Model</span>
-              <span class="meta-val mono" id="meta-model">—</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-key">Region</span>
-              <span class="meta-val mono" id="meta-region">—</span>
-            </div>
+          <div id="add-source-error" class="chat-error hidden" role="alert"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: NEW NOTEBOOK ==================== -->
+    <div id="new-notebook-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="new-nb-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="new-nb-title">New notebook</h2>
+          <button type="button" class="icon-square-btn close-modal-btn" data-close="new-notebook-modal" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <form id="new-notebook-form" class="modal-body">
+          <label class="field-label" for="new-nb-name">Notebook name</label>
+          <input id="new-nb-name" type="text" class="text-input" placeholder="e.g., Distributed Systems Notes" required />
+
+          <label class="field-label" for="new-nb-theme">Color theme</label>
+          <select id="new-nb-theme" class="text-input">
+            <option value="lavender">Lavender</option>
+            <option value="sky">Sky</option>
+            <option value="coral">Coral</option>
+            <option value="lime">Lime</option>
+            <option value="honey">Honey</option>
+          </select>
+
+          <div class="modal-footer">
+            <button type="button" class="btn-outline close-modal-btn" data-close="new-notebook-modal">Cancel</button>
+            <button type="submit" class="btn-new-notebook btn-sm">Create notebook</button>
           </div>
+        </form>
+      </div>
+    </div>
 
-          <div class="history-section">
-            <div class="panel-subheader">
-              <h3>Recent Runs</h3>
-              <button id="clear-history-btn" type="button" class="link-btn">Clear</button>
-            </div>
-            <ul id="history-list" class="history-list">
-              <li class="history-empty">No runs yet.</li>
-            </ul>
+    <!-- ==================== MODAL: SETTINGS / BACKEND ==================== -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="settings-title">Settings &amp; Backend</h2>
+          <button type="button" class="icon-square-btn close-modal-btn" data-close="settings-modal" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <label class="field-label" for="backend-url-input">FastAPI Backend URL</label>
+          <input id="backend-url-input" type="url" class="text-input" value="http://127.0.0.1:8000" spellcheck="false" />
+
+          <div class="settings-status-row">
+            <span id="settings-status-pill" class="status-pill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span class="status-text">Checking...</span>
+            </span>
+            <button type="button" id="check-backend-btn" class="btn-outline">Check connection</button>
           </div>
-        </section>
-
-        <section class="panel output-panel" aria-label="Compiled Output">
-          <div class="panel-header">
-            <div class="tabs" role="tablist" aria-label="Output Views">
-              <button
-                id="tab-preview"
-                type="button"
-                role="tab"
-                class="tab active"
-                aria-selected="true"
-                aria-controls="view-preview"
-              >
-                Live Preview
-              </button>
-              <button
-                id="tab-json"
-                type="button"
-                role="tab"
-                class="tab"
-                aria-selected="false"
-                aria-controls="view-json"
-              >
-                AppSpec JSON
-              </button>
-            </div>
-
-            <div class="output-actions">
-              <button id="reset-state-btn" type="button" class="btn btn-secondary btn-sm" disabled>
-                Reset State
-              </button>
-              <button id="copy-json-btn" type="button" class="btn btn-secondary btn-sm" disabled>
-                Copy JSON
-              </button>
-            </div>
-          </div>
-
-          <div id="view-preview" class="tab-view active" role="tabpanel" aria-labelledby="tab-preview">
-            <div class="preview-split">
-              <div class="preview-stage" id="preview-stage">
-                <div class="empty-state">
-                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="18" height="18" rx="3" />
-                    <path d="M9 9h6v6H9z" />
-                  </svg>
-                  <h3>Ready to compile</h3>
-                  <p>Enter a prompt on the left and click <strong>Compile AppSpec</strong> to generate and interact with a live micro-app.</p>
-                </div>
-              </div>
-
-              <aside class="state-inspector" aria-label="Runtime State Inspector">
-                <div class="inspector-header">
-                  <h3>Runtime State</h3>
-                  <span id="spec-meta-badge" class="badge">Idle</span>
-                </div>
-                <pre id="state-json" class="code-block">{}</pre>
-              </aside>
-            </div>
-          </div>
-
-          <div id="view-json" class="tab-view" role="tabpanel" aria-labelledby="tab-json">
-            <pre id="raw-json" class="code-block full-code">No AppSpec generated yet.</pre>
-          </div>
-        </section>
-      </main>
+          <p id="settings-model-info" class="settings-meta"></p>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="main.js"></script>

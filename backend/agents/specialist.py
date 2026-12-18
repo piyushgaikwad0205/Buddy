@@ -33,12 +33,17 @@ SPECIALIST_INSTRUCTIONS: dict[AgentRole, str] = {
         "list: use exactly one node with an empty-string parent_id for the root, and "
         "set each other node's parent_id to its parent container's component ID; "
         "include every component exactly once and list siblings in render order. "
-        "The root must be a container. "
+        "The root must be a container, and every non-empty parent_id must reference a "
+        "container component (never a form or list). "
+        "Never return empty components, component_definitions, or layout lists; "
+        "always include at least the root container and one child component. "
         "Each component ID must be unique lowercase snake_case, and components must "
-        "exactly list the component names in definition order. Include required "
+        "exactly list the component names in definition order. Include only supported "
         "properties: heading/text/list_item need text; input/button/checkbox/select/"
-        "textarea need label; select also needs non-empty string options. Use simple "
-        "state identifiers such as started or formData, never dotted paths. Action "
+        "textarea need label; checkbox uses checked (boolean), never value; "
+        "select also needs non-empty string options. Use simple "
+        "state identifiers such as started or formData, never dotted paths in either "
+        "state fields or action state_path. Action "
         "IDs must be lowercase snake_case. Include only state and actions needed by "
         "the requested app, using empty lists when none are needed and null for an "
         "action's unused state_path. JSON initial values and action values must use "
@@ -191,8 +196,11 @@ def _compiler_correction_guidance(errors: list[str]) -> str:
     guidance = [
         "Regenerate the complete AppSpec and correct these deterministic validation errors:",
         *[f"- {error}" for error in errors],
-        "Every action state_path must name a declared state field. For actions that do "
-        "not read or update state, set state_path to null.",
+        "Every layout parent_id (other than the root empty string) must reference a "
+        "component of type container (never form or list). "
+        "Checkboxes only allow 'label' and 'checked' properties (never 'value'). "
+        "Every action state_path must name a declared simple state field (no dots). "
+        "For actions that do not read or update state, set state_path to null.",
         "A navigate action is allowed only when the user explicitly requested a route. "
         "Its value must be an internal absolute path beginning with one slash. If the "
         "user did not specify a route, remove the invented navigation action; do not "
@@ -220,8 +228,8 @@ async def run_specialist(role: AgentRole, prompt: str) -> StrictModel:
             attempt_prompt,
             structured_output_model=output_model,
             limits={
-                "structured_output_attempts": 3,
-                "turns": 4,
+                "structured_output_attempts": 4,
+                "turns": 8,
                 "output_tokens": 4096,
             },
         )
@@ -251,3 +259,24 @@ async def run_specialist(role: AgentRole, prompt: str) -> StrictModel:
         return app_spec
 
     raise RuntimeError(f"Strands {role.value} agent exhausted its validation attempts.")
+
+
+async def run_chat_assistant(prompt: str) -> str:
+    if not prompt.strip():
+        raise ValueError("The chat message must not be blank.")
+    agent = Agent(
+        model=create_bedrock_model(),
+        name="buddy_chat_assistant",
+        description="Buddy conversational notebook assistant",
+        system_prompt=(
+            "You are Buddy, a helpful research and workspace assistant. "
+            "Provide clear, thorough, well-structured answers using Markdown when helpful. "
+            "Do not invent sources or claim actions were performed if they were not."
+        ),
+        callback_handler=None,
+    )
+    result = await agent.invoke_async(prompt)
+    text = str(result).strip()
+    if not text:
+        raise RuntimeError("Assistant returned an empty response.")
+    return text

@@ -31,6 +31,12 @@ class Database:
         async with self.sessions() as session:
             yield session
 
+    async def ensure_schema(self) -> None:
+        from backend.db.models import Base
+
+        async with self.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
     async def check(self) -> None:
         from sqlalchemy import text
 

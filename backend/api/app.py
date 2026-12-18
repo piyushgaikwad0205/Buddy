@@ -11,6 +11,7 @@ from backend.api.routes.applications import router as applications_router
 from backend.api.routes.artifacts import router as artifacts_router
 from backend.api.routes.health import router as health_router
 from backend.api.routes.metrics import router as metrics_router
+from backend.api.routes.notebooks import router as notebooks_router
 from backend.api.routes.runs import router as runs_router
 from backend.api.routes.system import router as system_router
 from backend.core.auth import validate_auth_configuration
@@ -26,6 +27,10 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     validate_auth_configuration()
     runtime = RuntimeServices.create()
+    if runtime.database is not None:
+        url = str(runtime.database.engine.url)
+        if url.startswith("sqlite"):
+            await runtime.database.ensure_schema()
     app.state.runtime = runtime
     try:
         yield
@@ -111,5 +116,6 @@ app.include_router(system_router)
 app.include_router(agents_router)
 app.include_router(applications_router)
 app.include_router(artifacts_router)
+app.include_router(notebooks_router)
 app.include_router(metrics_router)
 app.include_router(runs_router)

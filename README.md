@@ -15,8 +15,15 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-Edit `.env` to select a Bedrock model/profile available in your region. Local
-credentials can come from an AWS CLI profile (`AWS_PROFILE`) or another
+The default model is Claude Opus 4.6 through
+`global.anthropic.claude-opus-4-6-v1`. From Mumbai, this uses global
+cross-Region inference and may route prompts outside India/APAC. Opus is a
+billable Marketplace model, not an always-free model; AWS Free Plan credits are
+limited. Complete Anthropic's first-time-use form and confirm your account's
+model access, credit eligibility, and current pricing before making inference
+requests. Set `BEDROCK_MODEL_ID` to a different supported profile if needed.
+
+Local credentials can come from an AWS CLI profile (`AWS_PROFILE`) or another
 standard Boto3 provider. AWS deployments should use an IAM task role.
 
 For persistent local development, start PostgreSQL and Redis and set
@@ -29,6 +36,11 @@ For persistent local development, start PostgreSQL and Redis and set
 Without those optional services, app/state/run/diagnostic data and idempotency
 reservations use in-memory storage and are lost on restart. Set
 `S3_ARTIFACT_BUCKET` to enable private S3 artifact upload/download.
+Notebook metadata and chat history are also in-memory unless PostgreSQL is
+configured. To enable document, photo, website, and grounded-chat features,
+configure `S3_NOTEBOOK_SOURCE_BUCKET`, `BEDROCK_KNOWLEDGE_BASE_ID`, and
+`BEDROCK_S3_DATA_SOURCE_ID` using the AWS stack outputs. The notebook features
+return HTTP 503 when these AWS resources are not configured.
 
 Start a specialist:
 
@@ -67,6 +79,15 @@ endpoints private, use HTTPS and service authentication in production.
   proposal only after explicit confirmation.
 - `PUT/GET /api/v1/apps/{app_id}/artifacts/{artifact_id}` stores/reads bounded
   JSON or ZIP artifacts in S3.
+- `POST/GET /api/v1/notebooks` creates and lists owner-scoped study notebooks;
+  `PATCH /api/v1/notebooks/{notebook_id}` renames one.
+- `POST /api/v1/notebooks/{notebook_id}/sources/files` uploads private
+  documents/photos; `/sources/urls` adds an authorized public website. Source
+  indexing status, retries, and deletion are exposed under
+  `/api/v1/notebooks/{notebook_id}/sources`.
+- `GET /api/v1/notebooks/{notebook_id}/messages` reads chat history and
+  `POST /api/v1/notebooks/{notebook_id}/chat` answers from indexed sources with
+  validated source citations.
 - `POST /api/v1/runs` executes an orchestrated agent request and records its
   result; `GET /api/v1/runs/{run_id}` reads that owner's run record.
   `/api/v1/apps/{app_id}/diagnostics` stores runtime reports.
@@ -80,6 +101,27 @@ secret for public clients. No identity pool is needed when clients call only
 the Buddy API. In production, also configure `A2A_SERVICE_TOKEN` on the API and
 each private specialist; agent-card discovery stays public, while JSON-RPC
 requests require the service token.
+The Tauri UI currently supports local development with `AUTH_ENABLED=false`;
+it does not yet include a Cognito sign-in/token flow. Do not disable API
+authentication in production. Production desktop sign-in and secure token
+transport remain required before exposing notebook APIs through the desktop app.
+
+Notebook uploads accept PDF, Word, text/Markdown, HTML, CSV, Excel, JPEG, and
+PNG. Documents are limited to 50 MiB; images are limited to 3,750,000 bytes.
+Website sources use the Bedrock managed Web Crawler, which honors `robots.txt`,
+requires crawl permission, and crawls only the submitted seed page. The crawler
+does not provide document-level ACLs; the API therefore filters every retrieved
+web result against the current owner's active notebook sources before passing
+any excerpt to the model. Keep the Knowledge Base API permissions restricted to
+the Buddy backend role. The default managed Knowledge Base quota is 200 data
+sources per Knowledge Base; Buddy creates one data source per website link.
+
+S3 storage, Bedrock Knowledge Base ingestion/retrieval, and Claude model
+inference are billable and are not guaranteed to be covered by AWS Free Plan
+credits. Review the [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/),
+[S3 pricing](https://aws.amazon.com/s3/pricing/), and
+[Knowledge Bases pricing](https://aws.amazon.com/bedrock/knowledge-bases/pricing/)
+before deploying or uploading large source collections.
 
 Compiler responses contain a validated AppSpec. Its `layout` is a flat,
 render-ordered list of component IDs and parent IDs; the root uses an empty
@@ -146,7 +188,7 @@ $env:RUN_BEDROCK_INTEGRATION_TESTS = "1"
 backend/
   api/
     app.py                 FastAPI setup, middleware, and exception handling
-    routes/                Health, agent, app, state, mutation, artifact, run, and metrics APIs
+    routes/                Health, agent, app, notebook, artifact, run, and metrics APIs
   agents/
     model_factory.py       Native Strands Bedrock model configuration
     specialist.py          Compiler, state, mutation, and repair agents
@@ -155,8 +197,9 @@ backend/
     client.py              A2A client for remote specialists
     server.py              A2A server and specialist executor
   db/
-    models.py              PostgreSQL metadata, state, run, and diagnostic models
-    repositories.py        In-memory and SQLAlchemy repository implementations
+    models.py              PostgreSQL app, notebook, source, chat, and runtime models
+    repositories.py        In-memory and SQLAlchemy app repositories
+    notebook_repositories.py Owner-scoped notebook, source, and chat repositories
     migrations/            Versioned Alembic schema
   core/
     auth.py                Cognito JWT validation and local principal
@@ -174,6 +217,8 @@ backend/
     state.py               Versioned state sync, snapshots, and events
   services/
     artifact_service.py    Bounded S3 artifact storage
+    notebook_rag.py        S3 source storage and Bedrock Knowledge Base operations
+    notebook_service.py    Notebook, ingestion, retrieval, and grounded chat logic
     mutation_service.py    Validated, versioned AppSpec mutation and rollback
     repair_service.py      Confirmation-gated repair execution
     run_service.py         Agent run and diagnostic persistence
@@ -184,7 +229,7 @@ tests/
   unit/                    API and deterministic validation tests
   integration/             Opt-in Bedrock and A2A tests
 infrastructure/
-  cloudformation/          AWS VPC, ECS, Cognito, PostgreSQL, Redis, and S3 stack
+  cloudformation/          AWS VPC, ECS, Cognito, PostgreSQL, Redis, S3, and Bedrock stack
   README.md                Deployment prerequisites and safe rollout sequence
 ```
 

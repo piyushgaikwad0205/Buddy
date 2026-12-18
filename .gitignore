@@ -7,3 +7,5 @@ backend/**/.env.*
 !backend/**/.env.example
 __pycache__/
 *.py[cod]
+*.db
+*.db-journal

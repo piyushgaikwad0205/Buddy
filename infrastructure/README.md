@@ -3,8 +3,9 @@
 `cloudformation/buddy.yaml` defines a deployment without creating or changing
 any AWS resources by itself. It provisions a two-AZ VPC, public TLS ALB,
 private ECS API and four independently deployed A2A specialists, private
-PostgreSQL and Redis, a versioned/private/encrypted S3 artifact bucket with a
-separate access-log bucket, Cognito public client, customer-key-encrypted
+PostgreSQL and Redis, versioned/private/encrypted S3 artifact and notebook-source
+buckets with a separate access-log bucket, a Bedrock managed Knowledge Base
+with an S3 source connector, Cognito public client, customer-key-encrypted
 Secrets Manager secrets, and encrypted CloudWatch log groups.
 
 ## Required inputs and prerequisites
@@ -12,10 +13,26 @@ Secrets Manager secrets, and encrypted CloudWatch log groups.
 - Build and push the backend Docker image to ECR; provide its immutable URI as
   `ImageUri`.
 - Provide an ACM certificate ARN in the deployment region as `CertificateArn`.
-- Provide `BedrockModelId` and `BedrockModelArns`. For an inference profile,
-  include the profile and any required underlying foundation-model ARNs.
-- Confirm model access, service quotas, budget, and desired region before
-  creating a stack. NAT gateways, ALB, RDS, and Redis have ongoing costs.
+- The default `BedrockModelId` is
+  `global.anthropic.claude-opus-4-6-v1`. From Mumbai (`ap-south-1`), this
+  requires global cross-Region inference; requests can be routed outside
+  India/APAC. Choose another profile if that routing is not acceptable.
+- Provide `BedrockModelArns` for the selected model. For the default profile,
+  the task roles need both the deployment-region inference-profile ARN and
+  underlying foundation-model ARN, for example:
+
+  ```text
+  arn:aws:bedrock:ap-south-1:<account-id>:inference-profile/global.anthropic.claude-opus-4-6-v1
+  arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-4-6-v1
+  ```
+
+- Anthropic model access requires submitting the first-time-use case form in
+  Bedrock. Claude Opus 4.6 is billed through AWS Marketplace per token; Free
+  Plan credits are limited and eligibility depends on the account and offer.
+  Check the Billing console and current Bedrock pricing before invoking it.
+- Confirm model access, Anthropic first-time-use approval, service quotas,
+  credit balance/budget, and desired region before creating a stack. NAT
+  gateways, ALB, RDS, Redis, and model inference have ongoing costs.
 - The template does not build/push the image and does not execute migrations.
 
 ## Database rollout

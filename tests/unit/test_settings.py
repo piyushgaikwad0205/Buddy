@@ -2,10 +2,28 @@ import os
 import unittest
 from unittest.mock import patch
 
-from backend.core.settings import get_database_url, get_redis_url
+from backend.core.settings import (
+    get_bedrock_model_id,
+    get_database_url,
+    get_redis_url,
+)
 
 
 class RuntimeSettingsTests(unittest.TestCase):
+    def test_uses_claude_opus_46_as_default_bedrock_model(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            model_id = get_bedrock_model_id()
+        self.assertEqual(model_id, "global.anthropic.claude-opus-4-6-v1")
+
+    def test_allows_bedrock_model_override(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"BEDROCK_MODEL_ID": "custom.inference-profile"},
+            clear=True,
+        ):
+            model_id = get_bedrock_model_id()
+        self.assertEqual(model_id, "custom.inference-profile")
+
     def test_builds_database_url_without_losing_reserved_password_characters(self) -> None:
         with patch.dict(
             os.environ,

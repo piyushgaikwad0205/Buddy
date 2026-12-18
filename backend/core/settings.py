@@ -19,7 +19,10 @@ def get_aws_region() -> str | None:
 
 
 def get_bedrock_model_id() -> str:
-    return os.getenv("BEDROCK_MODEL_ID", "apac.amazon.nova-micro-v1:0")
+    return os.getenv(
+        "BEDROCK_MODEL_ID",
+        "global.anthropic.claude-opus-4-6-v1",
+    )
 
 
 def get_database_url() -> str | None:

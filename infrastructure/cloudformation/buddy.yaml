@@ -27,8 +27,8 @@ Parameters:
     AllowedPattern: "^arn:aws(-[a-z]+)?:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$"
   BedrockModelId:
     Type: String
-    Default: apac.amazon.nova-micro-v1:0
-    Description: Bedrock model or inference profile ID available in the deployment region.
+    Default: global.anthropic.claude-opus-4-6-v1
+    Description: Global cross-region inference profile for Claude Opus 4.6.
   BedrockModelArns:
     Type: CommaDelimitedList
     Description: >-
@@ -547,6 +547,17 @@ Resources:
                 aws:SourceArn: !GetAtt ArtifactBucket.Arn
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: AllowNotebookSourceBucketAccessLogs
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${ArtifactAccessLogsBucket.Arn}/notebook-sources/*"
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt NotebookSourceBucket.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
           - Sid: DenyInsecureTransport
             Effect: Deny
             Principal: "*"
@@ -615,6 +626,137 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
+
+  NotebookSourceBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores user-uploaded notebook documents and images for Bedrock ingestion.
+        must:
+          - Keep source objects private, encrypted, versioned, and TLS-only
+          - Keep source data separate from generated app artifacts
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LoggingConfiguration:
+        DestinationBucketName: !Ref ArtifactAccessLogsBucket
+        LogFilePrefix: notebook-sources/
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  NotebookSourceBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+      com.aws.cloudformation.Context:
+        why: Prevents public access and rejects unencrypted transport to source storage.
+        must:
+          - Retain the explicit deny for non-TLS requests
+    Properties:
+      Bucket: !Ref NotebookSourceBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt NotebookSourceBucket.Arn
+              - !Sub "${NotebookSourceBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  NotebookKnowledgeBaseRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      guard:
+        SuppressedRules:
+          - IAM_NO_INLINE_POLICY_CHECK
+      com.aws.cloudformation.Context:
+        why: Allows Bedrock to ingest only the dedicated notebook source prefix.
+        must:
+          - Restrict S3 reads to the notebook source bucket and notebooks prefix
+          - Restrict the Bedrock trust to this account and its knowledge bases
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*"
+      Policies:
+        - PolicyName: NotebookSourceReadAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt NotebookSourceBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - notebooks/
+                      - notebooks/*
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${NotebookSourceBucket.Arn}/notebooks/*"
+
+  NotebookKnowledgeBase:
+    Type: AWS::Bedrock::KnowledgeBase
+    Properties:
+      Name: !Sub "${AWS::StackName}-notebooks"
+      Description: User-owned sources for Buddy study notebooks.
+      RoleArn: !GetAtt NotebookKnowledgeBaseRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: MANAGED
+        ManagedKnowledgeBaseConfiguration:
+          EmbeddingModelType: MANAGED
+
+  NotebookS3DataSource:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      KnowledgeBaseId: !Ref NotebookKnowledgeBase
+      Name: buddy-notebook-sources
+      Description: User-uploaded documents and images from Buddy notebooks.
+      DataDeletionPolicy: DELETE
+      DataSourceConfiguration:
+        Type: MANAGED_KNOWLEDGE_BASE_CONNECTOR
+        ManagedKnowledgeBaseConnectorConfiguration:
+          ConnectorParameters:
+            type: S3
+            version: "1"
+            connectionConfiguration:
+              bucketName: !Ref NotebookSourceBucket
+              bucketOwnerAccountId: !Ref AWS::AccountId
+            filterConfiguration:
+              inclusionPrefixes:
+                - notebooks/
+              maxFileSizeInMegaBytes: "50"
+          MediaExtractionConfiguration:
+            ImageExtractionConfiguration:
+              ImageExtractionStatus: ENABLED
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -754,10 +896,10 @@ Resources:
         SuppressedRules:
           - IAM_NO_INLINE_POLICY_CHECK
       com.aws.cloudformation.Context:
-        why: Grants the API only Bedrock inference and app artifact operations through a role-scoped inline policy.
+        why: Grants API inference, app artifact, and scoped notebook source operations.
         must:
           - Restrict Bedrock resources to the selected model/profile ARNs
-          - Restrict S3 object access to the apps prefix of this bucket
+          - Restrict S3 object access to explicit artifact and notebook prefixes
     Properties:
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -767,7 +909,7 @@ Resources:
               Service: ecs-tasks.amazonaws.com
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: ApiModelAndArtifactAccess
+        - PolicyName: ApiModelArtifactAndNotebookAccess
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -781,6 +923,33 @@ Resources:
                   - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub "${ArtifactBucket.Arn}/apps/*"
+              - Effect: Allow
+                Action:
+                  - s3:ListBucketVersions
+                Resource: !GetAtt NotebookSourceBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - notebooks/*
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                Resource: !Sub "${NotebookSourceBucket.Arn}/notebooks/*"
+              - Effect: Allow
+                Action:
+                  - bedrock:GetKnowledgeBase
+                  - bedrock:ListDataSources
+                  - bedrock:CreateDataSource
+                  - bedrock:GetDataSource
+                  - bedrock:DeleteDataSource
+                  - bedrock:StartIngestionJob
+                  - bedrock:GetIngestionJob
+                  - bedrock:Retrieve
+                Resource:
+                  - !GetAtt NotebookKnowledgeBase.KnowledgeBaseArn
+                  - !Sub "${NotebookKnowledgeBase.KnowledgeBaseArn}/*"
 
   AgentTaskRole:
     Type: AWS::IAM::Role
@@ -1022,6 +1191,12 @@ Resources:
               Value: "true"
             - Name: S3_ARTIFACT_BUCKET
               Value: !Ref ArtifactBucket
+            - Name: S3_NOTEBOOK_SOURCE_BUCKET
+              Value: !Ref NotebookSourceBucket
+            - Name: BEDROCK_KNOWLEDGE_BASE_ID
+              Value: !Ref NotebookKnowledgeBase
+            - Name: BEDROCK_S3_DATA_SOURCE_ID
+              Value: !GetAtt NotebookS3DataSource.DataSourceId
             - Name: A2A_COMPILER_URL
               Value: http://compiler-agent.buddy.local:8001
             - Name: A2A_STATE_URL
@@ -1385,6 +1560,15 @@ Outputs:
   ArtifactBucketName:
     Description: Private, encrypted, versioned artifact bucket name.
     Value: !Ref ArtifactBucket
+  NotebookSourceBucketName:
+    Description: Private, encrypted, versioned notebook source bucket.
+    Value: !Ref NotebookSourceBucket
+  NotebookKnowledgeBaseId:
+    Description: Managed Bedrock Knowledge Base for notebook sources.
+    Value: !Ref NotebookKnowledgeBase
+  NotebookS3DataSourceId:
+    Description: S3 data source attached to the notebook Knowledge Base.
+    Value: !GetAtt NotebookS3DataSource.DataSourceId
   DatabaseEndpoint:
     Description: Private PostgreSQL endpoint.
     Value: !GetAtt Database.Endpoint.Address
