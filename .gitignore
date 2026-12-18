@@ -1,0 +1,4 @@
+.venv/
+.env
+backend/**/.env
+backend/.adk/
