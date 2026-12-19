@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Send, Sparkles } from "lucide-react";
+import { Check, Send, Sparkles, X } from "lucide-react";
 import { useCanvasStore } from "../../store/canvasStore";
 
 interface RightSidebarProps {
@@ -7,7 +7,16 @@ interface RightSidebarProps {
 }
 
 export function RightSidebar({ onAiCommand }: RightSidebarProps) {
-  const { appSpec, appVersion, isLoading, aiChatMessages, addAiChatMessage } = useCanvasStore();
+  const {
+    appSpec,
+    appVersion,
+    isLoading,
+    aiChatMessages,
+    pendingMutation,
+    addAiChatMessage,
+    approvePendingMutation,
+    rejectPendingMutation,
+  } = useCanvasStore();
   const [command, setCommand] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -82,7 +91,80 @@ export function RightSidebar({ onAiCommand }: RightSidebarProps) {
         )}
         {isLoading && (
           <div className="mr-4 rounded-xl border border-[#e3e8e1] bg-[#fafcf9] px-3 py-2 text-xs font-bold text-[#2c6305]">
-            Applying live mutation...
+            Planning mutation proposal...
+          </div>
+        )}
+        {pendingMutation && (
+          <div className="rounded-2xl border-2 border-[#58cc02] bg-[#f4fde9] p-3 text-xs shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold uppercase tracking-wider text-[10px] text-[#2c6305]">
+                Review Proposed Change
+              </span>
+              <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#2c6305]">
+                {pendingMutation.operations.length} ops
+              </span>
+            </div>
+            <div className="mt-1.5 font-extrabold text-[#20271e]">
+              {pendingMutation.summary}
+            </div>
+            <p className="mt-1 text-[11px] font-semibold leading-relaxed text-[#394236]">
+              {pendingMutation.explanation}
+            </p>
+            {pendingMutation.changes.length > 0 && (
+              <ul className="mt-2 space-y-1 rounded-xl border border-[#d5ecc4] bg-white p-2 font-mono text-[10px] font-bold text-[#20271e]">
+                {pendingMutation.changes.map((ch, idx) => (
+                  <li key={idx} className="truncate" title={ch}>
+                    {ch}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {pendingMutation.suggestions.length > 0 && (
+              <div className="mt-2">
+                <div className="text-[10px] font-extrabold text-[#5c6659]">
+                  Suggestions:
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {pendingMutation.suggestions.map((sug, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setCommand(sug)}
+                      className="rounded-lg border border-[#dce3d9] bg-white px-2 py-0.5 text-[10px] font-bold text-[#175d91] hover:bg-[#ddf4ff] cursor-pointer"
+                    >
+                      + {sug}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    approvePendingMutation();
+                  } catch (err) {
+                    addAiChatMessage({
+                      role: "error",
+                      text: `Could not apply mutation: ${String(err)}`,
+                    });
+                  }
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#58cc02] px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#4cb302] cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Approve & Apply
+              </button>
+              <button
+                type="button"
+                onClick={rejectPendingMutation}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#f5c2c7] bg-white px-2.5 py-1.5 text-[11px] font-extrabold text-[#a22f39] hover:bg-[#ffd8db] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reject
+              </button>
+            </div>
           </div>
         )}
         <div ref={endRef} />

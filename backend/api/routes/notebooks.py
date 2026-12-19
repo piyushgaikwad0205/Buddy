@@ -1155,7 +1155,7 @@ async def generate_studio_quiz(
 
 class VideoOverviewRequest(BaseModel):
     format_style: str = "Explainer"
-    voice_id: str = "Kajal"
+    voice_id: str = "Ruth"
 
 
 @router.post("/{notebook_id}/studio/video-overview")
@@ -1179,7 +1179,7 @@ async def generate_studio_video_overview(
             nb_title,
             context_text,
             format_style=(body.format_style if body else "Explainer"),
-            voice_id=(body.voice_id if body else "Kajal"),
+            voice_id=(body.voice_id if body else "Ruth"),
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Video Overview failed: {exc}") from exc

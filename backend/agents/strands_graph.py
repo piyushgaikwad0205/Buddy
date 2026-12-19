@@ -603,19 +603,67 @@ def build_app_spec_from_blueprint(bp: SceneAndAppBlueprint) -> AppSpec:
             elif ctype == ComponentType.CODE_BLOCK:
                 props = {"title": c.label or c.name, "language": c.language or "python", "code": c.code or ""}
             cid = add_comp(c.id, c.name, ctype, props, root_id)
-            if ctype == ComponentType.BUTTON and c.state_path:
-                target_sp = _state_slug(c.state_path, "field")
-                if target_sp in used_state:
-                    sf_obj = next((f for f in state_fields if f.path == target_sp), None)
-                    if sf_obj and sf_obj.value_type == StateValueType.ARRAY:
+            if ctype == ComponentType.BUTTON:
+                target_sp = _state_slug(c.state_path, "field") if c.state_path else ""
+                sf_obj = next((f for f in state_fields if f.path == target_sp), None) if target_sp else None
+                hint_low = f"{c.id} {c.name} {c.label}".lower()
+
+                if sf_obj is None:
+                    if any(w in hint_low for w in ("reset", "clear")):
+                        sf_obj = next(
+                            (f for f in state_fields if f.value_type in {StateValueType.ARRAY, StateValueType.NUMBER}),
+                            None,
+                        )
+                    elif any(w in hint_low for w in ("toggle", "pause", "play", "dark", "theme")):
+                        sf_obj = next((f for f in state_fields if f.value_type == StateValueType.BOOLEAN), None)
+                    else:
+                        sf_obj = next((f for f in state_fields if f.value_type == StateValueType.ARRAY), None) or (
+                            state_fields[0] if state_fields else None
+                        )
+
+                if sf_obj is not None:
+                    if sf_obj.value_type == StateValueType.ARRAY:
+                        is_clear = any(w in hint_low for w in ("reset", "clear"))
                         actions.append(
                             ActionDefinition(
                                 id=f"act_{cid}",
                                 event=ActionEvent.CLICK,
                                 component_id=cid,
-                                operation=ActionType.APPEND_ITEM,
-                                state_path=target_sp,
-                                value="New Item",
+                                operation=ActionType.SET_STATE if is_clear else ActionType.APPEND_ITEM,
+                                state_path=sf_obj.path,
+                                value=[] if is_clear else (c.label or "New Item"),
+                            )
+                        )
+                    elif sf_obj.value_type == StateValueType.BOOLEAN:
+                        actions.append(
+                            ActionDefinition(
+                                id=f"act_{cid}",
+                                event=ActionEvent.CLICK,
+                                component_id=cid,
+                                operation=ActionType.TOGGLE_STATE,
+                                state_path=sf_obj.path,
+                            )
+                        )
+                    elif sf_obj.value_type == StateValueType.NUMBER:
+                        actions.append(
+                            ActionDefinition(
+                                id=f"act_{cid}",
+                                event=ActionEvent.CLICK,
+                                component_id=cid,
+                                operation=ActionType.SET_STATE,
+                                state_path=sf_obj.path,
+                                value=0 if any(w in hint_low for w in ("reset", "clear")) else 1,
+                            )
+                        )
+                    else:
+                        actions.append(
+                            ActionDefinition(
+                                id=f"act_{cid}",
+                                event=ActionEvent.CLICK,
+                                component_id=cid,
+                                operation=ActionType.SET_STATE,
+                                state_path=sf_obj.path,
+                                value="" if any(w in hint_low for w in ("reset", "clear")) else (c.label or "Updated"),
                             )
                         )
 

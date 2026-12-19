@@ -11,6 +11,17 @@ export interface CanvasAiMessage {
   opsCount?: number;
 }
 
+export interface PendingMutationProposal {
+  id: string;
+  instruction: string;
+  baseVersion: number;
+  summary: string;
+  explanation: string;
+  changes: string[];
+  suggestions: string[];
+  operations: MutationOperation[];
+}
+
 export type EditorMode = "edit" | "preview";
 export type ViewportSize = "desktop" | "tablet" | "mobile";
 export type SaveStatus = "saved" | "saving" | "unsaved" | "error";
@@ -60,7 +71,11 @@ export interface CanvasState {
   triggerAction: (componentId: string, event: string, eventValue?: JSONValue) => void;
   updateComponentProperty: (componentId: string, key: string, value: JSONValue) => void;
   aiChatMessages: CanvasAiMessage[];
+  pendingMutation: PendingMutationProposal | null;
   addAiChatMessage: (msg: Omit<CanvasAiMessage, "id">) => void;
+  proposeAiMutation: (proposal: Omit<PendingMutationProposal, "id">) => void;
+  approvePendingMutation: () => void;
+  rejectPendingMutation: () => void;
   applyAiMutationPatch: (
     baseVersion: number,
     operations: MutationOperation[],
@@ -116,6 +131,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   canRedo: false,
   pastSpecs: [],
   aiChatMessages: [],
+  pendingMutation: null,
   futureSpecs: [],
 
   setActiveView: (activeView) => set({ activeView }),
@@ -262,6 +278,37 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` },
       ],
     })),
+
+  proposeAiMutation: (proposal) =>
+    set({
+      pendingMutation: {
+        ...proposal,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      },
+    }),
+
+  approvePendingMutation: () => {
+    const pending = get().pendingMutation;
+    if (!pending) return;
+    set({ pendingMutation: null });
+    get().applyAiMutationPatch(pending.baseVersion, pending.operations, pending.summary);
+  },
+
+  rejectPendingMutation: () =>
+    set((state) => {
+      if (!state.pendingMutation) return state;
+      return {
+        pendingMutation: null,
+        aiChatMessages: [
+          ...state.aiChatMessages,
+          {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: "assistant",
+            text: `Cancelled proposed change: "${state.pendingMutation.summary}". No changes were applied.`,
+          },
+        ],
+      };
+    }),
 
   applyAiMutationPatch: (baseVersion, operations, summary) => {
     const state = get();

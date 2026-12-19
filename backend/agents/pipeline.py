@@ -29,6 +29,7 @@ from backend.schemas.agents import (
 from backend.services.validation_service import (
     AppSpecValidationError,
     CONTAINER_TYPES,
+    PROPERTY_TYPES,
     validate_app_spec,
 )
 
@@ -495,6 +496,55 @@ def _slug_id(raw: str, prefix: str = "item") -> str:
     return cleaned[:60]
 
 
+def _build_mutation_hitl_details(
+    operations: list[dict[str, Any]],
+    after_spec: AppSpec,
+    summary: str,
+) -> dict[str, Any]:
+    """Build plain-English HITL explanation, bullet changes, and follow-up suggestions."""
+    changes: list[str] = []
+    for op in operations:
+        kind = op.get("op", "")
+        cid = op.get("component_id", "")
+        if kind == "add_component":
+            comp = op.get("component", {})
+            ctype = str(comp.get("type", "component")).replace("_", " ")
+            cname = comp.get("name") or cid
+            changes.append(f"+ Add {ctype}: {cname} ({cid})")
+        elif kind == "update_properties":
+            keys = ", ".join(sorted((op.get("properties") or {}).keys()))
+            changes.append(f"~ Update '{cid}': {keys or 'properties'}")
+        elif kind == "remove_component":
+            changes.append(f"- Remove '{cid}'")
+        elif kind == "update_state_field":
+            sf = op.get("state_field", {})
+            changes.append(f"* Add state '{sf.get('path', cid)}' ({sf.get('value_type', 'any')})")
+
+    has_3d = any(c.type.value.startswith("three_") for c in after_spec.component_definitions)
+    suggestions = (
+        [
+            "Add anatomical or component 3D labels",
+            "Add a slider to control animation speed or scale",
+            "Change lighting or background color",
+        ]
+        if has_3d
+        else [
+            "Add a reset or clear button",
+            "Update heading or card colors",
+            "Add a statistics card to summarize progress",
+        ]
+    )
+    explanation = (
+        f"{summary} Approving will apply {len(operations)} atomic change"
+        f"{'s' if len(operations) != 1 else ''} while preserving all other components and your current state."
+    )
+    return {
+        "explanation": explanation,
+        "changes": changes,
+        "suggestions": suggestions,
+    }
+
+
 def _build_preset_mutation(
     preset_id: str, app_spec: AppSpec, app_version: int
 ) -> dict[str, Any] | None:
@@ -925,17 +975,46 @@ async def propose_live_mutation(
                 cur_scene_id = scene_id
                 cur_3d_parent = target_3d_parent
 
+                type_by_existing_id = {c.id: c.type for c in app_spec.component_definitions}
+                existing_state_paths = {f.path for f in app_spec.state.fields}
+                THREE_TYPES = {
+                    ComponentType.THREE_SCENE,
+                    ComponentType.THREE_GROUP,
+                    ComponentType.THREE_OBJECT,
+                    ComponentType.THREE_MODEL,
+                    ComponentType.THREE_TEXT,
+                    ComponentType.THREE_BACKGROUND,
+                    ComponentType.THREE_PARTICLES,
+                    ComponentType.THREE_ENVIRONMENT,
+                    ComponentType.THREE_LIGHTING,
+                    ComponentType.THREE_CAMERA,
+                }
+
                 for upd in bp.prop_updates:
                     if upd.component_id not in known_ids:
                         continue
+                    target_ctype = type_by_existing_id.get(upd.component_id)
+                    allowed_props = PROPERTY_TYPES.get(target_ctype, {}) if target_ctype else {}
+                    is_3d = target_ctype in THREE_TYPES if target_ctype else False
                     patch_props: dict[str, Any] = {}
                     if upd.text is not None:
                         patch_props["text"] = upd.text
                     if upd.label is not None:
                         patch_props["label"] = upd.label
                     if upd.color is not None:
-                        patch_props["color"] = upd.color
-                        patch_props["material"] = {"color": upd.color, "metalness": 0.25, "roughness": 0.35}
+                        if is_3d:
+                            if "color" in allowed_props:
+                                patch_props["color"] = upd.color
+                            if "material" in allowed_props:
+                                patch_props["material"] = {"color": upd.color, "metalness": 0.25, "roughness": 0.35}
+                        elif "style" in allowed_props:
+                            existing_comp = next((c for c in app_spec.component_definitions if c.id == upd.component_id), None)
+                            cur_style = dict(existing_comp.properties.get("style", {})) if existing_comp and isinstance(existing_comp.properties.get("style"), dict) else {}
+                            if target_ctype in {ComponentType.CONTAINER, ComponentType.CARD, ComponentType.SECTION}:
+                                cur_style["backgroundColor"] = upd.color
+                            else:
+                                cur_style["color"] = upd.color
+                            patch_props["style"] = cur_style
                     if upd.geometry is not None:
                         patch_props["geometry"] = upd.geometry
                     if upd.position is not None and len(upd.position) == 3:
@@ -967,6 +1046,8 @@ async def propose_live_mutation(
                         patch_props["code"] = upd.code
                     if upd.language is not None:
                         patch_props["language"] = upd.language
+                    if allowed_props:
+                        patch_props = {k: v for k, v in patch_props.items() if k in allowed_props}
                     if patch_props:
                         ops.append({"op": "update_properties", "component_id": upd.component_id, "properties": patch_props})
 
@@ -1182,14 +1263,31 @@ async def propose_live_mutation(
                     props: dict[str, Any] = {}
                     if c.type in {"heading", "text"}:
                         props["text"] = c.text or c.label or c.name
-                    elif c.type in {"input", "button", "checkbox", "statistics_card"}:
+                    elif c.type == "button":
                         props["label"] = c.label or c.name
-                        if c.text:
-                            props["value"] = c.text
-                        if c.state_path:
+                    elif c.type == "statistics_card":
+                        props["label"] = c.label or c.name
+                        props["value"] = c.text or "0"
+                        if c.state_path and _slug_id(c.state_path, "field") in existing_state_paths:
+                            props["state_path"] = _slug_id(c.state_path, "field")
+                    elif c.type == "checkbox":
+                        props["label"] = c.label or c.name
+                        props["checked"] = False
+                        if c.state_path and _slug_id(c.state_path, "field") in existing_state_paths:
+                            props["state_path"] = _slug_id(c.state_path, "field")
+                    elif c.type == "input":
+                        props["label"] = c.label or c.name
+                        props["placeholder"] = c.text or c.label or c.name
+                        if c.state_path and _slug_id(c.state_path, "field") in existing_state_paths:
                             props["state_path"] = _slug_id(c.state_path, "field")
                     elif c.type == "code_block":
                         props = {"title": c.label or c.name, "language": c.language, "code": c.code}
+                    try:
+                        allowed_2d = PROPERTY_TYPES.get(ComponentType(c.type), {})
+                        if allowed_2d:
+                            props = {k: v for k, v in props.items() if k in allowed_2d}
+                    except Exception:
+                        pass
                     ops.append(
                         {
                             "op": "add_component",
@@ -1216,7 +1314,15 @@ async def propose_live_mutation(
                     logger.warning("mutation_rejected_by_checker_retrying", extra={"iteration": iteration + 1, "defects": defects})
                     break  # break inner model loop to iterate with verifier feedback
 
-                return {"base_version": app_version, "summary": bp.summary, "operations": ops}
+                hitl = _build_mutation_hitl_details(ops, preview_spec, bp.summary)
+                return {
+                    "base_version": app_version,
+                    "summary": bp.summary,
+                    "explanation": hitl["explanation"],
+                    "changes": hitl["changes"],
+                    "suggestions": hitl["suggestions"],
+                    "operations": ops,
+                }
             except Exception as exc:
                 last_error = exc
                 logger.warning(
@@ -1226,3 +1332,84 @@ async def propose_live_mutation(
                 continue
 
     raise RuntimeError(f"Live mutation proposal failed: {type(last_error).__name__}: {last_error}")
+
+
+class IntentRouteDecision(StrictModel):
+    target: Literal["canvas_create", "chat"]
+    reason: str = Field(max_length=140)
+    confidence: float = Field(ge=0.0, le=1.0, default=0.9)
+
+
+INTENT_ROUTER_PROMPT = """You are the Buddy Smart Intent Router.
+Decide whether a user prompt should open the **Canvas** (`canvas_create`) to build an interactive app, 3D model/scene, simulation, diagram, math solver, chart, or code workspace — OR stay in **Notebook Chat** (`chat`) as a text explanation/Q&A.
+
+Choose `canvas_create` when the user asks to:
+- Create, build, make, design, render, draw, plot, visualize, simulate, or animate ANYTHING (e.g., "create a volcano", "make a beating heart", "simulate pendulum", "build a calculator", "create a solar system", "show me an interactive atom", "draw a sine wave", "diagram of photosynthesis").
+- Solve an equation step-by-step, calculus (limit, derivative, integral), or write/run code.
+- Explicitly mentions "canvas", "3D", "simulation", "simulator", "diagram", "interactive", or "visualizer".
+
+Choose `chat` when the user asks for:
+- A text answer, explanation, definition, comparison, summary, outline, study notes, or Q&A about their notebook sources (e.g. "what is machine learning?", "explain Newton's second law", "summarize my uploaded PDF", "why is the sky blue?").
+"""
+
+
+async def route_user_intent(prompt: str) -> IntentRouteDecision:
+    """Fast Strands Smart Router distinguishing Canvas creation from normal Notebook Chat."""
+    trimmed = prompt.strip()
+    if not trimmed:
+        return IntentRouteDecision(target="chat", reason="Empty prompt", confidence=1.0)
+
+    low = trimmed.lower()
+    if re.search(r"\b(?:in|on|with|using)\s+canvas\b", low) or re.search(r"\b3d\b", low):
+        return IntentRouteDecision(target="canvas_create", reason="Explicit Canvas/3D request", confidence=0.99)
+
+    if re.match(r"^(?:hi|hello|hey|thanks|thank\s+you)\b", low) and len(low.split()) <= 5:
+        return IntentRouteDecision(target="chat", reason="Conversational greeting", confidence=0.99)
+
+    if re.match(r"^(?:summarize|make\s+a\s+summary|write\s+notes|give\s+me\s+notes|list\s+key\s+points)\b", low) and not re.search(
+        r"\b(simulat\w*|3d|canvas|diagram|interactive|app|visualiz\w*)\b", low
+    ):
+        return IntentRouteDecision(target="chat", reason="Text summary/notes request", confidence=0.96)
+
+    for model_id in ("apac.amazon.nova-lite-v1:0", "apac.amazon.nova-pro-v1:0"):
+        try:
+            agent = Agent(
+                model=create_bedrock_model(model_id=model_id, max_tokens=180),
+                name="buddy_intent_router",
+                system_prompt=INTENT_ROUTER_PROMPT,
+                callback_handler=None,
+            )
+            res = await asyncio.wait_for(
+                agent.invoke_async(
+                    f"User prompt: {trimmed}",
+                    structured_output_model=IntentRouteDecision,
+                    limits={"structured_output_attempts": 1, "turns": 2},
+                ),
+                timeout=4.5,
+            )
+            if isinstance(res.structured_output, IntentRouteDecision):
+                logger.info(
+                    "smart_intent_routed",
+                    extra={
+                        "model_id": model_id,
+                        "target": res.structured_output.target,
+                        "reason": res.structured_output.reason,
+                    },
+                )
+                return res.structured_output
+        except Exception as exc:
+            logger.warning("smart_intent_router_fallback", extra={"model_id": model_id, "error": str(exc)})
+
+    # Heuristic fallback
+    is_canvas = bool(
+        re.search(
+            r"\b(simulat\w*|simulator|visualiz\w*|animat\w*|diagram|3d|canvas|interactive|build|create|make|design|draw|plot|render|solve)\b",
+            low,
+        )
+        and not re.match(r"^(what|who|why|when|where|how|explain|define|summarize)\b", low)
+    )
+    return IntentRouteDecision(
+        target="canvas_create" if is_canvas else "chat",
+        reason="Heuristic router fallback",
+        confidence=0.7,
+    )

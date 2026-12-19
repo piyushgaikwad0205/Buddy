@@ -28,7 +28,13 @@ export interface StudioVideoSceneItem {
 export interface StudioVideoScene {
   id: string;
   chapter_title: string;
-  layout: "title_hero" | "three_pillars" | "process_flow" | "metrics_bars" | "takeaways";
+  layout:
+    | "title_hero"
+    | "concept_diagram"
+    | "three_pillars"
+    | "process_flow"
+    | "metrics_bars"
+    | "takeaways";
   heading: string;
   subheading?: string;
   narration: string;
@@ -56,7 +62,7 @@ interface VideoOverviewStudioProps {
   backendUrl: string;
   video: StudioVideoOverview;
   busy: boolean;
-  onRegenerate: (formatStyle: string) => void;
+  onRegenerate: (formatStyle: string, voiceId: string) => void;
   onClose: () => void;
   onOpenAudioOverview?: () => void;
   onOpenSlideDeck?: () => void;
@@ -105,6 +111,7 @@ export function VideoOverviewStudio({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [showCaptions, setShowCaptions] = useState(false);
   const [formatStyle, setFormatStyle] = useState(video.format || "Explainer");
+  const [voiceId, setVoiceId] = useState("Ruth");
 
   const fullVideoUrl = `${backendUrl.replace(/\/+$/, "")}${video.video_url}`;
 
@@ -184,7 +191,7 @@ export function VideoOverviewStudio({
             onChange={(e) => {
               const next = e.target.value;
               setFormatStyle(next);
-              onRegenerate(next);
+              onRegenerate(next, voiceId);
             }}
             disabled={busy}
             className="rounded-xl border border-[#e3e8e1] bg-white px-3 py-1.5 text-xs font-extrabold text-[#20271e] cursor-pointer"
@@ -193,9 +200,26 @@ export function VideoOverviewStudio({
             <option value="Brief">Format: Brief</option>
           </select>
 
+          <select
+            value={voiceId}
+            onChange={(e) => {
+              const next = e.target.value;
+              setVoiceId(next);
+              onRegenerate(formatStyle, next);
+            }}
+            disabled={busy}
+            className="rounded-xl border border-[#e3e8e1] bg-white px-3 py-1.5 text-xs font-extrabold text-[#20271e] cursor-pointer"
+          >
+            <option value="Ruth">Voice: Ruth (Natural)</option>
+            <option value="Matthew">Voice: Matthew (Natural)</option>
+            <option value="Danielle">Voice: Danielle (Natural)</option>
+            <option value="Stephen">Voice: Stephen (Natural)</option>
+            <option value="Kajal">Voice: Kajal (Neural)</option>
+          </select>
+
           <button
             type="button"
-            onClick={() => onRegenerate(formatStyle)}
+            onClick={() => onRegenerate(formatStyle, voiceId)}
             disabled={busy}
             className="flex items-center gap-1.5 rounded-xl border border-[#e3e8e1] bg-white px-3 py-1.5 text-xs font-extrabold text-[#20271e] hover:bg-[#f7faf7] disabled:opacity-60 cursor-pointer"
           >
@@ -296,63 +320,65 @@ export function VideoOverviewStudio({
             </p>
           </div>
 
-          {/* 16:9 Video Player */}
+          {/* 16:9 Video Player + Always-Visible Controller */}
           <div
             ref={playerBoxRef}
-            className="relative overflow-hidden rounded-2xl border border-[#2a3f54] bg-[#16222f] shadow-md"
+            className="flex flex-col overflow-hidden rounded-2xl border border-[#dce3d9] bg-[#20271e] shadow-md"
           >
-            <video
-              ref={videoRef}
-              src={fullVideoUrl}
-              playsInline
-              onClick={togglePlay}
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)}
-              onLoadedMetadata={() => {
-                if (videoRef.current?.duration) {
-                  setDuration(videoRef.current.duration);
-                }
-                if (videoRef.current) {
-                  videoRef.current.playbackRate = playbackRate;
-                }
-              }}
-              onTimeUpdate={() => {
-                if (videoRef.current) {
-                  setCurrentTime(videoRef.current.currentTime);
-                }
-              }}
-              className="aspect-video w-full cursor-pointer bg-[#16222f] object-contain"
-            />
-
-            {/* Center Player Button Overlay */}
-            {!playing && (
-              <button
-                type="button"
+            <div className="relative bg-[#fafcf9]">
+              <video
+                ref={videoRef}
+                src={fullVideoUrl}
+                playsInline
                 onClick={togglePlay}
-                aria-label="Play Video Overview"
-                className="group absolute inset-0 bottom-14 flex flex-col items-center justify-center bg-black/25 transition-colors hover:bg-black/35 cursor-pointer"
-              >
-                <div className="flex h-18 w-18 items-center justify-center rounded-full bg-[#58cc02] text-[#0f172a] shadow-xl ring-4 ring-white/30 transition-transform group-hover:scale-110">
-                  <Play className="h-8 w-8 fill-current ml-1" />
-                </div>
-                <span className="mt-3 rounded-full bg-black/70 px-3.5 py-1 text-xs font-extrabold text-white backdrop-blur-sm">
-                  {currentTime > 0.5 ? "Resume Video" : "Play Video"}
-                </span>
-              </button>
-            )}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onEnded={() => setPlaying(false)}
+                onLoadedMetadata={() => {
+                  if (videoRef.current?.duration) {
+                    setDuration(videoRef.current.duration);
+                  }
+                  if (videoRef.current) {
+                    videoRef.current.playbackRate = playbackRate;
+                  }
+                }}
+                onTimeUpdate={() => {
+                  if (videoRef.current) {
+                    setCurrentTime(videoRef.current.currentTime);
+                  }
+                }}
+                className="mx-auto aspect-video max-h-[54vh] w-full cursor-pointer bg-[#fafcf9] object-contain"
+              />
 
-            {/* Optional Full-Sentence Transcript Overlay (CC) */}
-            {showCaptions && activeScene && (
-              <div className="pointer-events-none absolute inset-x-8 bottom-16 flex justify-center">
-                <div className="max-w-2xl rounded-xl border border-white/15 bg-black/80 px-4 py-2 text-center text-xs font-semibold leading-relaxed text-white backdrop-blur-sm">
-                  {activeScene.narration}
-                </div>
-              </div>
-            )}
+              {/* Center Player Button Overlay (only over video stage, never covering controls) */}
+              {!playing && (
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label="Play Video Overview"
+                  className="group absolute inset-0 flex flex-col items-center justify-center bg-black/20 transition-colors hover:bg-black/30 cursor-pointer"
+                >
+                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#58cc02] text-[#0f172a] shadow-xl ring-4 ring-white/50 transition-transform group-hover:scale-110">
+                    <Play className="h-7 w-7 fill-current ml-1" />
+                  </div>
+                  <span className="mt-2.5 rounded-full bg-[#20271e]/90 px-3.5 py-1 text-xs font-extrabold text-white shadow">
+                    {currentTime > 0.5 ? "Resume Video" : "Play Video"}
+                  </span>
+                </button>
+              )}
 
-            {/* Custom Controls Bar */}
-            <div className="flex flex-col gap-2 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pb-3 pt-4 text-white">
+              {/* Optional Full-Sentence Transcript Overlay (CC) */}
+              {showCaptions && activeScene && (
+                <div className="pointer-events-none absolute inset-x-8 bottom-4 flex justify-center">
+                  <div className="max-w-2xl rounded-xl border border-white/15 bg-[#20271e]/90 px-4 py-2 text-center text-xs font-semibold leading-relaxed text-white backdrop-blur-sm">
+                    {activeScene.narration}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Always-Visible Video Controller Bar */}
+            <div className="flex shrink-0 flex-col gap-2 border-t border-white/10 bg-[#20271e] px-4 py-3 text-white">
               <input
                 type="range"
                 min={0}
@@ -547,8 +573,8 @@ export function VideoOverviewStudio({
                       : "border-[#e3e8e1] bg-white hover:bg-[#f7faf7]"
                   }`}
                 >
-                  <div className="flex h-14 w-22 shrink-0 flex-col justify-between rounded-lg bg-[#16222f] p-1.5 text-white">
-                    <span className="text-[8px] font-bold uppercase text-[#7dd3fc] truncate">
+                  <div className="flex h-14 w-22 shrink-0 flex-col justify-between rounded-lg border border-[#d7e2d3] bg-[#fafcf9] p-1.5 text-[#20271e]">
+                    <span className="text-[8px] font-extrabold uppercase text-[#2c6305] truncate">
                       {scene.layout.replace("_", " ")}
                     </span>
                     <span className="line-clamp-2 text-[9px] font-extrabold leading-tight">

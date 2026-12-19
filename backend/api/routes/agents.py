@@ -85,6 +85,20 @@ async def chat(
         ) from exc
 
 
+@router.post("/api/v1/agent/route-intent")
+async def route_intent_endpoint(
+    http_request: Request,
+    body: AgentRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Smart Router: classify whether a user prompt belongs in Canvas or Notebook Chat."""
+    from backend.agents.pipeline import route_user_intent
+
+    await reserve_request(http_request, principal, "agent-route-intent")
+    decision = await route_user_intent(body.prompt)
+    return decision.model_dump(mode="json")
+
+
 class TtsRequest(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
     voice_id: str = Field(default="Kajal", min_length=1, max_length=64)

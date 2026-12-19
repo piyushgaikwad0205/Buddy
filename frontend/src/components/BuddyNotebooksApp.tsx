@@ -628,7 +628,11 @@ export function BuddyNotebooksApp() {
     }
   };
 
-  const handleVideoOverview = async (formatStyle = "Explainer", forceRegenerate = false) => {
+  const handleVideoOverview = async (
+    formatStyle = "Explainer",
+    forceRegenerate = false,
+    voiceId = "Ruth"
+  ) => {
     if (!activeNotebook || videoBusy) return;
     if (!forceRegenerate && videoOverview && videoOverview.scenes.length > 0) {
       setVideoOpen(true);
@@ -647,7 +651,7 @@ export function BuddyNotebooksApp() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ format_style: formatStyle, voice_id: "Kajal" }),
+          body: JSON.stringify({ format_style: formatStyle, voice_id: voiceId }),
         }
       );
       const data = await resp.json().catch(() => ({}));
@@ -672,7 +676,28 @@ export function BuddyNotebooksApp() {
     }
     setChatBusy(true);
     setChatError("");
-    if (forceCanvas || shouldCompileToCanvas(prompt)) {
+
+    let useCanvas = forceCanvas;
+    if (!useCanvas) {
+      try {
+        const base = backendUrl.replace(/\/+$/, "");
+        const routeResp = await fetch(`${base}/api/v1/agent/route-intent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt }),
+        });
+        if (routeResp.ok) {
+          const routed = (await routeResp.json()) as { target?: string };
+          useCanvas = routed.target === "canvas_create";
+        } else {
+          useCanvas = shouldCompileToCanvas(prompt);
+        }
+      } catch {
+        useCanvas = shouldCompileToCanvas(prompt);
+      }
+    }
+
+    if (useCanvas) {
       setCanvasLoading(true);
       setCanvasError(null);
       try {
@@ -842,19 +867,44 @@ export function BuddyNotebooksApp() {
     store.setLoading(true);
     store.setError(null);
     try {
-      const proposal = await invoke<{
-        base_version: number;
-        summary: string;
-        operations: MutationOperation[];
-      }>("propose_app_mutation", {
-        baseUrl: backendUrl,
-        instruction,
-        appSpec: store.appSpec,
-        appVersion: store.appVersion,
+      const base = backendUrl.replace(/\/+$/, "");
+      const resp = await fetch(`${base}/api/v1/agent/propose-mutation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instruction,
+          app_spec: store.appSpec,
+          app_version: store.appVersion,
+        }),
       });
-      useCanvasStore
-        .getState()
-        .applyAiMutationPatch(proposal.base_version, proposal.operations, proposal.summary);
+      const proposal = (await resp.json().catch(() => ({}))) as {
+        base_version?: number;
+        summary?: string;
+        explanation?: string;
+        changes?: string[];
+        suggestions?: string[];
+        operations?: MutationOperation[];
+        detail?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(proposal?.detail || `Backend error (${resp.status})`);
+      }
+      const ops = proposal.operations || [];
+      const summary = proposal.summary || "Proposed Canvas mutation";
+      useCanvasStore.getState().proposeAiMutation({
+        instruction,
+        baseVersion: proposal.base_version ?? store.appVersion,
+        summary,
+        explanation:
+          proposal.explanation ||
+          `${summary} Review the ${ops.length} proposed change(s) below before applying.`,
+        changes:
+          proposal.changes && proposal.changes.length > 0
+            ? proposal.changes
+            : ops.map((o) => `${o.op}: ${o.component_id}`),
+        suggestions: proposal.suggestions || [],
+        operations: ops,
+      });
     } catch (err) {
       useCanvasStore.getState().addAiChatMessage({
         role: "error",
@@ -881,7 +931,7 @@ export function BuddyNotebooksApp() {
         backendUrl={backendUrl}
         video={videoOverview}
         busy={videoBusy}
-        onRegenerate={(fmt) => void handleVideoOverview(fmt, true)}
+        onRegenerate={(fmt, voice) => void handleVideoOverview(fmt, true, voice)}
         onClose={() => setVideoOpen(false)}
         onOpenAudioOverview={() => setVideoOpen(false)}
         onOpenSlideDeck={() => {
