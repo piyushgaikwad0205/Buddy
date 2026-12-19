@@ -678,6 +678,28 @@ export function BuddyNotebooksApp() {
     setChatError("");
 
     let useCanvas = forceCanvas;
+    const typeAssistantMessage = async (fullText: string) => {
+      setMessages((prev) => [...prev, { role: "assistant", text: "" }]);
+      let cursor = 0;
+      const step = Math.max(2, Math.min(10, Math.ceil(fullText.length / 90)));
+      await new Promise<void>((resolve) => {
+        const timer = window.setInterval(() => {
+          cursor = Math.min(fullText.length, cursor + step);
+          const isDone = cursor >= fullText.length;
+          const slice = isDone ? fullText : `${fullText.slice(0, cursor)} ▍`;
+          setMessages((prev) => {
+            if (!prev.length) return prev;
+            const next = [...prev];
+            next[next.length - 1] = { role: "assistant", text: slice };
+            return next;
+          });
+          if (isDone) {
+            window.clearInterval(timer);
+            resolve();
+          }
+        }, 20);
+      });
+    };
     if (!useCanvas) {
       try {
         const base = backendUrl.replace(/\/+$/, "");
@@ -707,8 +729,8 @@ export function BuddyNotebooksApp() {
         });
         loadAppSpec(null, spec, 1);
         const reply = `Compiled "${spec.title || prompt}" in Canvas (${spec.component_definitions.length} components).`;
-        setMessages((prev) => [...prev, { role: "assistant", text: reply }]);
         if (voiceEnabled) void speakText(reply);
+        await typeAssistantMessage(reply);
       } catch (err) {
         setCanvasError(String(err));
         setChatError(String(err));
@@ -737,26 +759,7 @@ export function BuddyNotebooksApp() {
         : "";
       const full = `${answer}${suffix}`;
       if (voiceEnabled) void speakText(full);
-      // Smooth typing effect for assistant replies
-      setMessages((prev) => [...prev, { role: "assistant", text: "" }]);
-      let cursor = 0;
-      const step = Math.max(4, Math.ceil(full.length / 45));
-      await new Promise<void>((resolve) => {
-        const timer = window.setInterval(() => {
-          cursor = Math.min(full.length, cursor + step);
-          const slice = full.slice(0, cursor);
-          setMessages((prev) => {
-            if (!prev.length) return prev;
-            const next = [...prev];
-            next[next.length - 1] = { role: "assistant", text: slice };
-            return next;
-          });
-          if (cursor >= full.length) {
-            window.clearInterval(timer);
-            resolve();
-          }
-        }, 18);
-      });
+      await typeAssistantMessage(full);
     } catch (err) {
       setChatError(String(err));
     } finally {

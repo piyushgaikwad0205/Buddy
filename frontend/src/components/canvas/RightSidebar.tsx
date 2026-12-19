@@ -18,11 +18,35 @@ export function RightSidebar({ onAiCommand }: RightSidebarProps) {
     rejectPendingMutation,
   } = useCanvasStore();
   const [command, setCommand] = useState("");
+  const [typedMap, setTypedMap] = useState<Record<string, number>>({});
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const last = aiChatMessages[aiChatMessages.length - 1];
+    if (!last || last.role !== "assistant" || typedMap[last.id] !== undefined) {
+      return;
+    }
+    const fullLen = last.text.length;
+    if (fullLen <= 4) {
+      setTypedMap((prev) => ({ ...prev, [last.id]: fullLen }));
+      return;
+    }
+    let cursor = 0;
+    const step = Math.max(2, Math.ceil(fullLen / 45));
+    setTypedMap((prev) => ({ ...prev, [last.id]: 0 }));
+    const timer = window.setInterval(() => {
+      cursor = Math.min(fullLen, cursor + step);
+      setTypedMap((prev) => ({ ...prev, [last.id]: cursor }));
+      if (cursor >= fullLen) {
+        window.clearInterval(timer);
+      }
+    }, 18);
+    return () => window.clearInterval(timer);
+  }, [aiChatMessages]);
+
+  useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth" });
-  }, [aiChatMessages, isLoading]);
+  }, [aiChatMessages, isLoading, typedMap]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -80,7 +104,13 @@ export function RightSidebar({ onAiCommand }: RightSidebarProps) {
                     : "mr-4 border border-[#e3e8e1] bg-[#fafcf9] font-medium text-[#20271e]"
               }`}
             >
-              <div>{msg.text}</div>
+              <div>
+                {msg.role === "assistant" &&
+                typedMap[msg.id] !== undefined &&
+                typedMap[msg.id] < msg.text.length
+                  ? `${msg.text.slice(0, typedMap[msg.id])} ▍`
+                  : msg.text}
+              </div>
               {typeof msg.opsCount === "number" && (
                 <div className="mt-1 font-mono text-[10px] font-bold text-[#2c6305]">
                   Applied {msg.opsCount} atomic mutation{msg.opsCount === 1 ? "" : "s"}
