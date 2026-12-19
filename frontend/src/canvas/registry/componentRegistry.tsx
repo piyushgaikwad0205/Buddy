@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
 import { motion } from "framer-motion";
 import type { ComponentDefinition, JSONValue, LayoutNode } from "../../types/appSpec";
+import { AlgorithmVisualizer } from "./AlgorithmVisualizer";
+import { EquationSolverRenderer } from "./EquationSolverRenderer";
+import { FlowGraphRenderer } from "./FlowGraphRenderer";
+import { InteractiveSimulatorRenderer } from "./InteractiveSimulatorRenderer";
+import { MathPlotRenderer } from "./MathPlotRenderer";
+import { RunnableCodeBlock } from "./RunnableCodeBlock";
+import { SimulationRunnerRenderer } from "./SimulationRunnerRenderer";
 import { ThreeSceneRenderer } from "./ThreeSceneRenderer";
 
 export interface RegistryRenderContext {
@@ -107,8 +114,8 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
 
   // ===== INPUTS =====
   input: ({ def, runtimeState, setStateValue, triggerAction }) => {
-    const path = boundStatePath(def.properties);
-    const val = path && runtimeState[path] !== undefined ? String(runtimeState[path]) : "";
+    const path = boundStatePath(def.properties) || `__input_${def.id}`;
+    const val = runtimeState[path] !== undefined ? String(runtimeState[path]) : "";
     return (
       <label className="flex flex-col gap-1 text-xs font-bold text-[#20271e]">
         <span>{strProp(def.properties, "label", def.name)}</span>
@@ -117,7 +124,7 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
           value={val}
           placeholder={strProp(def.properties, "placeholder", def.name)}
           onChange={(e) => {
-            if (path) setStateValue(path, e.target.value);
+            setStateValue(path, e.target.value);
             triggerAction(def.id, "input", e.target.value);
           }}
           className="rounded-lg border border-[#cdd6ca] bg-white px-3 py-2 text-sm font-semibold text-[#20271e] outline-none focus:border-[#2c6305]"
@@ -126,8 +133,8 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
     );
   },
   textarea: ({ def, runtimeState, setStateValue, triggerAction }) => {
-    const path = boundStatePath(def.properties);
-    const val = path && runtimeState[path] !== undefined ? String(runtimeState[path]) : "";
+    const path = boundStatePath(def.properties) || `__input_${def.id}`;
+    const val = runtimeState[path] !== undefined ? String(runtimeState[path]) : "";
     return (
       <label className="flex flex-col gap-1 text-xs font-bold text-[#20271e]">
         <span>{strProp(def.properties, "label", def.name)}</span>
@@ -136,7 +143,7 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
           value={val}
           placeholder={strProp(def.properties, "placeholder", def.name)}
           onChange={(e) => {
-            if (path) setStateValue(path, e.target.value);
+            setStateValue(path, e.target.value);
             triggerAction(def.id, "input", e.target.value);
           }}
           className="rounded-lg border border-[#cdd6ca] bg-white px-3 py-2 text-sm font-semibold text-[#20271e] outline-none focus:border-[#2c6305]"
@@ -145,19 +152,19 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
     );
   },
   select: ({ def, runtimeState, setStateValue, triggerAction }) => {
-    const path = boundStatePath(def.properties);
+    const path = boundStatePath(def.properties) || `__input_${def.id}`;
     const options = Array.isArray(def.properties.options)
       ? def.properties.options.map(String)
       : ["Option 1", "Option 2"];
     const val =
-      path && runtimeState[path] !== undefined ? String(runtimeState[path]) : options[0] || "";
+      runtimeState[path] !== undefined ? String(runtimeState[path]) : options[0] || "";
     return (
       <label className="flex flex-col gap-1 text-xs font-bold text-[#20271e]">
         <span>{strProp(def.properties, "label", def.name)}</span>
         <select
           value={val}
           onChange={(e) => {
-            if (path) setStateValue(path, e.target.value);
+            setStateValue(path, e.target.value);
             triggerAction(def.id, "change", e.target.value);
           }}
           className="rounded-lg border border-[#cdd6ca] bg-white px-3 py-2 text-sm font-semibold text-[#20271e]"
@@ -172,23 +179,97 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
     );
   },
   checkbox: ({ def, runtimeState, setStateValue, triggerAction }) => {
-    const path = boundStatePath(def.properties);
-    const checked = path
-      ? Boolean(runtimeState[path])
-      : Boolean(def.properties.checked);
+    const path = boundStatePath(def.properties) || `__input_${def.id}`;
+    const checked =
+      runtimeState[path] !== undefined
+        ? Boolean(runtimeState[path])
+        : Boolean(def.properties.checked);
     return (
       <label className="inline-flex items-center gap-2 text-sm font-bold text-[#20271e] cursor-pointer">
         <input
           type="checkbox"
           checked={checked}
           onChange={(e) => {
-            if (path) setStateValue(path, e.target.checked);
+            setStateValue(path, e.target.checked);
             triggerAction(def.id, "toggle", e.target.checked);
           }}
           className="h-4 w-4 accent-[#58cc02]"
         />
         <span>{strProp(def.properties, "label", def.name)}</span>
       </label>
+    );
+  },
+  slider: ({ def, runtimeState, setStateValue, triggerAction }) => {
+    const path = boundStatePath(def.properties) || `__input_${def.id}`;
+    const min = numProp(def.properties, "min", 0);
+    const max = numProp(def.properties, "max", 100);
+    const step = numProp(def.properties, "step", (max - min) / 100 || 0.1);
+    const fallbackVal = numProp(def.properties, "value", (min + max) / 2);
+    const val =
+      runtimeState[path] !== undefined && !Number.isNaN(Number(runtimeState[path]))
+        ? Number(runtimeState[path])
+        : fallbackVal;
+    const unit = strProp(def.properties, "unit", "");
+    const pct = max > min ? Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100)) : 0;
+    return (
+      <div className="flex flex-col gap-1.5 rounded-xl border border-[#e3e8e1] bg-white px-3.5 py-2.5 shadow-xs">
+        <div className="flex items-center justify-between text-xs font-extrabold text-[#20271e]">
+          <span>{strProp(def.properties, "label", def.name)}</span>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={min}
+              max={max}
+              step={step}
+              value={val}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (!Number.isNaN(next)) {
+                  setStateValue(path, next);
+                  triggerAction(def.id, "change", next);
+                }
+              }}
+              className="w-16 rounded-md border border-[#cdd6ca] bg-[#fafcf9] px-1.5 py-0.5 text-right text-xs font-extrabold text-[#2c6305] outline-none focus:border-[#58cc02]"
+            />
+            {unit && <span className="text-[11px] font-bold text-[#5c6659]">{unit}</span>}
+          </div>
+        </div>
+        <div className="relative flex h-5 items-center">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#e3e8e1]">
+            <div
+              className="h-full rounded-full bg-[#58cc02] transition-[width] duration-75"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <div
+            className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 rounded-full border-2 border-[#2c6305] bg-white shadow-sm"
+            style={{ left: `${pct}%` }}
+          />
+          <input
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={val}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setStateValue(path, next);
+              triggerAction(def.id, "input", next);
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+        </div>
+        <div className="flex justify-between text-[10px] font-bold text-[#7a8576]">
+          <span>
+            {min}
+            {unit}
+          </span>
+          <span>
+            {max}
+            {unit}
+          </span>
+        </div>
+      </div>
     );
   },
   radio_group: ({ def, runtimeState, setStateValue, triggerAction }) => {
@@ -432,13 +513,21 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
     );
   },
   bar_chart: ({ def }) => {
-    const data = Array.isArray(def.properties.data) ? def.properties.data : [40, 70, 55, 90];
+    const data = Array.isArray(def.properties.data) ? def.properties.data : [];
+    if (!data.length) {
+      return (
+        <div className="rounded-xl border border-[#e3e8e1] bg-white p-3 text-xs font-semibold text-[#5c6659]">
+          {def.name}: No data provided.
+        </div>
+      );
+    }
+    const maxVal = Math.max(...data.map((v) => Math.abs(Number(v) || 0)), 1);
     return (
       <div className="rounded-xl border border-[#e3e8e1] bg-white p-3">
         <div className="mb-2 text-xs font-extrabold text-[#20271e]">{def.name}</div>
         <div className="flex h-24 items-end gap-2">
           {data.map((val, idx) => {
-            const pct = Math.min(100, Math.max(8, Number(val) || 10));
+            const pct = Math.min(100, Math.max(4, (Math.max(0, Number(val) || 0) / maxVal) * 100));
             return (
               <div
                 key={idx}
@@ -452,22 +541,78 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
       </div>
     );
   },
-  line_chart: ({ def }) => (
-    <div className="rounded-xl border border-[#e3e8e1] bg-white p-3">
-      <div className="mb-2 text-xs font-extrabold text-[#20271e]">{def.name}</div>
-      <svg viewBox="0 0 200 60" className="h-20 w-full">
-        <polyline
-          fill="none"
-          stroke="#2c6305"
-          strokeWidth="3"
-          points="0,48 40,34 80,40 120,18 160,24 200,8"
-        />
-      </svg>
-    </div>
+  line_chart: ({ def }) => {
+    const raw = Array.isArray(def.properties.data) ? def.properties.data.map(Number).filter(Number.isFinite) : [];
+    if (raw.length < 2) {
+      return (
+        <div className="rounded-xl border border-[#e3e8e1] bg-white p-3 text-xs font-semibold text-[#5c6659]">
+          {def.name}: No data provided.
+        </div>
+      );
+    }
+    const min = Math.min(...raw);
+    const max = Math.max(...raw);
+    const span = max - min || 1;
+    const pts = raw
+      .map((v, idx) => {
+        const x = (idx / (raw.length - 1)) * 200;
+        const y = 54 - ((v - min) / span) * 46;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+    return (
+      <div className="rounded-xl border border-[#e3e8e1] bg-white p-3">
+        <div className="mb-2 text-xs font-extrabold text-[#20271e]">{def.name}</div>
+        <svg viewBox="0 0 200 60" className="h-20 w-full">
+          <polyline fill="none" stroke="#2c6305" strokeWidth="3" points={pts} />
+        </svg>
+      </div>
+    );
+  },
+
+  // ===== CODE BLOCK, DSA VISUALIZER & STATS =====
+  code_block: ({ def }) => (
+    <RunnableCodeBlock
+      title={strProp(def.properties, "title", def.name)}
+      language={strProp(def.properties, "language", "python")}
+      code={strProp(def.properties, "code", "# No code provided")}
+    />
   ),
+  algorithm_viz: ({ def }) => <AlgorithmVisualizer def={def} />,
+  math_plot: ({ def }) => <MathPlotRenderer def={def} />,
+  equation_solver: ({ def }) => <EquationSolverRenderer def={def} />,
+  flow_graph: ({ def }) => <FlowGraphRenderer def={def} />,
+  simulation_runner: ({ def }) => <SimulationRunnerRenderer def={def} />,
+  interactive_simulator: ({ def }) => <InteractiveSimulatorRenderer def={def} />,
+  statistics_card: ({ def, runtimeState }) => {
+    const path = boundStatePath(def.properties);
+    const val =
+      path && runtimeState[path] !== undefined
+        ? String(runtimeState[path])
+        : String(def.properties.value ?? "—");
+    const unit = strProp(def.properties, "unit", "");
+    return (
+      <div className="rounded-xl border border-[#e3e8e1] bg-[#f8fbf7] px-3.5 py-2.5">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-[#5c6659]">
+          {strProp(def.properties, "label", def.name)}
+        </div>
+        <div className="mt-0.5 text-lg font-extrabold text-[#20271e]">
+          {val} {unit && <span className="text-xs font-semibold text-[#5c6659]">{unit}</span>}
+        </div>
+      </div>
+    );
+  },
 
   // ===== 3D WEB GRAPHICS =====
   scene_3d: ({ def, childLayoutNodes, compMap, childrenMap }) => (
+    <ThreeSceneRenderer
+      sceneDef={def}
+      childLayoutNodes={childLayoutNodes}
+      compMap={compMap}
+      childrenMap={childrenMap}
+    />
+  ),
+  three_scene: ({ def, childLayoutNodes, compMap, childrenMap }) => (
     <ThreeSceneRenderer
       sceneDef={def}
       childLayoutNodes={childLayoutNodes}
@@ -490,6 +635,15 @@ export function isSupportedComponentType(type: string): boolean {
       "light_3d",
       "camera_3d",
       "group_3d",
+      "three_object",
+      "three_model",
+      "three_text",
+      "three_background",
+      "three_particles",
+      "three_environment",
+      "three_lighting",
+      "three_camera",
+      "three_group",
     ].includes(type)
   );
 }

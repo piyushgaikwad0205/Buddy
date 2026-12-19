@@ -206,3 +206,85 @@ async def transcribe_stt(
     if not transcript:
         raise HTTPException(status_code=422, detail="No speech detected in recording.")
     return {"text": transcript}
+
+
+class ProposeMutationRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=2000)
+    app_spec: AppSpec
+    app_version: int = Field(default=1, ge=0)
+
+
+@router.post("/api/v1/agent/propose-mutation")
+async def propose_mutation_endpoint(
+    http_request: Request,
+    body: ProposeMutationRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    await reserve_request(http_request, principal, "propose-mutation")
+    try:
+        from backend.agents.pipeline import propose_live_mutation
+
+        return await propose_live_mutation(
+            body.instruction, body.app_spec, body.app_version
+        )
+    except Exception as exc:
+        logger.exception("Live mutation proposal failed")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Live mutation proposal failed: {exc}",
+        ) from exc
+
+
+class RunCanvasCodeRequest(BaseModel):
+    language: str = Field(default="python", max_length=32)
+    code: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/api/v1/canvas/run-code")
+async def run_canvas_code(
+    http_request: Request,
+    body: RunCanvasCodeRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    import subprocess
+    import sys
+    import tempfile
+    import time
+
+    await reserve_request(http_request, principal, "canvas-run-code")
+    lang = body.language.strip().lower()
+    if lang not in {"python", "py"}:
+        return {
+            "ok": False,
+            "stdout": "",
+            "stderr": f"Execution is currently supported for Python only (got '{body.language}').",
+            "exit_code": -1,
+            "duration_ms": 0,
+        }
+
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="buddy_canvas_") as tmpdir:
+        try:
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-I", "-c", body.code],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+            )
+            return {
+                "ok": proc.returncode == 0,
+                "stdout": (proc.stdout or "")[:8000],
+                "stderr": (proc.stderr or "")[:4000],
+                "exit_code": proc.returncode,
+                "duration_ms": round((time.monotonic() - t0) * 1000, 1),
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "stdout": "",
+                "stderr": "Execution timed out after 5 seconds.",
+                "exit_code": -1,
+                "duration_ms": 5000.0,
+            }

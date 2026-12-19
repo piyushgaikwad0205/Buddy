@@ -488,6 +488,69 @@ async fn generate_app_spec(
 }
 
 #[tauri::command]
+async fn propose_app_mutation(
+    base_url: String,
+    instruction: String,
+    app_spec: Value,
+    app_version: u64,
+    state: State<'_, HttpState>,
+) -> Result<Value, String> {
+    let trimmed = instruction.trim();
+    if trimmed.is_empty() {
+        return Err("Instruction cannot be empty.".to_string());
+    }
+    let base = normalize_base_url(&base_url);
+    send_json_request(
+        &state.client,
+        Method::POST,
+        &format!("{base}/api/v1/agent/propose-mutation"),
+        Some(json!({
+            "instruction": trimmed,
+            "app_spec": app_spec,
+            "app_version": app_version
+        })),
+        120,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn execute_simulation(
+    base_url: String,
+    operation: String,
+    inputs: Value,
+    state: State<'_, HttpState>,
+) -> Result<Value, String> {
+    let base = normalize_base_url(&base_url);
+    send_json_request(
+        &state.client,
+        Method::POST,
+        &format!("{base}/api/v1/simulations/execute"),
+        Some(json!({ "operation": operation, "inputs": inputs })),
+        30,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn run_canvas_code(
+    base_url: String,
+    language: String,
+    code: String,
+    state: State<'_, HttpState>,
+) -> Result<Value, String> {
+    let base = normalize_base_url(&base_url);
+    send_json_request(
+        &state.client,
+        Method::POST,
+        &format!("{base}/api/v1/canvas/run-code"),
+        Some(json!({ "language": language, "code": code })),
+        15,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn execute_orchestrator(
     base_url: String,
     prompt: String,
@@ -606,6 +669,9 @@ pub fn run() {
             local_notebook_chat,
             list_notebook_sources,
             generate_app_spec,
+            propose_app_mutation,
+            execute_simulation,
+            run_canvas_code,
             execute_orchestrator,
             list_apps,
             create_app,

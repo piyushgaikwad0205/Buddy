@@ -1,20 +1,24 @@
 import base64
 import html
 import ipaddress
+import json
 import re
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 
+import boto3
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from strands import Agent
 
 from backend.agents.model_factory import create_bedrock_model
 from backend.core.auth import Principal, require_principal
 from backend.core.runtime import RuntimeServices
+from backend.core.settings import get_aws_region
 from backend.db.models import LocalSourceContentRecord
 from backend.db.notebook_repositories import NotebookMessageData, NotebookSourceData
 from backend.schemas.notebooks import (
@@ -480,7 +484,10 @@ async def _create_local_source(
     clipped = text_content[:50_000]
     if _aws_rag_enabled(runtime):
         upload_name = name.strip()
-        if "." not in upload_name.rsplit("/", 1)[-1]:
+        if raw_bytes is None:
+            if not upload_name.lower().endswith((".txt", ".md", ".html", ".htm")):
+                upload_name = f"{upload_name}.txt"
+        elif "." not in upload_name.rsplit("/", 1)[-1]:
             upload_name = f"{upload_name}.txt"
         upload_bytes = raw_bytes if raw_bytes is not None else clipped.encode("utf-8")
         try:
@@ -628,9 +635,21 @@ async def add_local_url_source(
                 extracted = "\n".join(
                     p.get("extract", "") for p in pages.values() if isinstance(p, dict)
                 ).strip()
+            elif resp.status_code in {401, 403}:
+                host = parsed.hostname or safe_url
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"{host} blocked automated access (HTTP {resp.status_code}). "
+                        "Copy and paste the article text via Add Source → Text, upload a saved file/PDF, "
+                        "or use an open source URL (such as Wikipedia)."
+                    ),
+                )
             else:
                 resp.raise_for_status()
                 extracted = _strip_html(resp.text)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not fetch URL: {exc}") from exc
 
@@ -843,3 +862,347 @@ async def local_notebook_chat(
     )
 
     return {"answer": answer, "citations": citations}
+
+
+class AudioOverviewRequest(BaseModel):
+    voice_id: str = Field(default="Kajal", min_length=1, max_length=64)
+    include_sources: bool = True
+
+
+class SlideDeckRequest(BaseModel):
+    slide_count: int = Field(default=6, ge=3, le=10)
+    include_sources: bool = True
+
+
+async def _collect_notebook_studio_context(
+    request: Request,
+    notebook_id: str,
+    principal: Principal,
+    include_sources: bool = True,
+) -> tuple[str, str, int, int]:
+    """Load real notebook chat history & sources from DB for Studio generators."""
+    runtime: RuntimeServices = request.app.state.runtime
+    try:
+        notebook = await runtime.notebooks.get_notebook(notebook_id, principal.subject)
+    except NotebookNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    repo = runtime.notebooks._repository
+    messages = await repo.list_messages(notebook_id, principal.subject, limit=40)
+    sources = await repo.list_sources(notebook_id, principal.subject)
+
+    if not messages and not sources:
+        raise HTTPException(
+            status_code=400,
+            detail="No chat messages or sources found in this notebook yet. Chat with Buddy or add a source first.",
+        )
+
+    chat_lines = [
+        f"{m.role.upper()}: {m.content.strip()[:1200]}"
+        for m in messages[-30:]
+        if m.content and m.content.strip()
+    ]
+    source_blocks: list[str] = []
+    if include_sources and sources:
+        src_texts = await _load_local_source_texts(runtime, [s.source_id for s in sources[:5]])
+        for src in sources[:5]:
+            txt = src_texts.get(src.source_id, "").strip()
+            if txt:
+                source_blocks.append(f"[{src.name}]: {txt[:1500]}")
+
+    sections: list[str] = [f"Notebook Title: {notebook.title}"]
+    if chat_lines:
+        sections.append("CONVERSATION HISTORY:\n" + "\n".join(chat_lines))
+    if source_blocks:
+        sections.append("NOTEBOOK SOURCES:\n" + "\n\n".join(source_blocks))
+
+    return notebook.title, "\n\n".join(sections), len(messages), len(sources)
+
+
+@router.post("/{notebook_id}/studio/audio-overview")
+async def generate_studio_audio_overview(
+    request: Request,
+    notebook_id: str,
+    body: AudioOverviewRequest | None = None,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate a spoken-word Audio Overview summary of the notebook's chat history (and sources) using Bedrock + Amazon Polly."""
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=(body.include_sources if body else True),
+    )
+
+    summary_prompt = (
+        f"{context_text}\n\nCreate a clear, engaging Audio Overview summarizing all key topics, answers, and takeaways from this notebook. "
+        "Write natural spoken-word prose with zero Markdown symbols (*, #, `, []) so it sounds great when read aloud (180-320 words). "
+        'Output ONLY valid JSON: {"title": "short episode title", "key_points": ["point 1", "point 2", "point 3"], "script": "natural spoken-word audio summary"}.'
+    )
+
+    script_title = f"{nb_title} — Audio Overview"
+    key_points: list[str] = []
+    script = ""
+    last_err: Exception | None = None
+    for model_id in ("apac.amazon.nova-lite-v1:0", "apac.amazon.nova-pro-v1:0"):
+        try:
+            agent = Agent(
+                model=create_bedrock_model(model_id=model_id),
+                name="buddy_audio_overview_writer",
+                system_prompt="You write crisp, natural spoken-word Audio Overviews from notebook conversations. Return ONLY valid JSON.",
+                callback_handler=None,
+            )
+            res = await agent.invoke_async(summary_prompt)
+            m = re.search(r"\{[\s\S]*\}", str(res))
+            if m:
+                parsed = json.loads(m.group(0))
+                script = str(parsed.get("script") or "").strip()
+                if script:
+                    script_title = str(parsed.get("title") or script_title).strip()[:120]
+                    raw_pts = parsed.get("key_points")
+                    if isinstance(raw_pts, list):
+                        key_points = [str(p).strip() for p in raw_pts if str(p).strip()][:5]
+                    break
+        except Exception as exc:
+            last_err = exc
+
+    if not script:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Audio Overview script generation failed: {last_err or 'Empty script returned'}",
+        )
+
+    from backend.api.routes.agents import _chunk_tts_text
+
+    region = get_aws_region() or "ap-south-1"
+    polly = boto3.client("polly", region_name=region)
+    voice_id = body.voice_id if body else "Kajal"
+    audio_parts: list[bytes] = []
+    for chunk in _chunk_tts_text(script, 2800):
+        try:
+            resp = polly.synthesize_speech(
+                Text=chunk,
+                OutputFormat="mp3",
+                VoiceId=voice_id,
+                Engine="neural",
+            )
+        except Exception:
+            try:
+                resp = polly.synthesize_speech(
+                    Text=chunk,
+                    OutputFormat="mp3",
+                    VoiceId="Aditi",
+                    Engine="standard",
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Amazon Polly TTS failed: {exc}") from exc
+        audio_parts.append(resp["AudioStream"].read())
+
+    audio_b64 = base64.b64encode(b"".join(audio_parts)).decode("ascii")
+    return {
+        "title": script_title,
+        "key_points": key_points,
+        "script": script,
+        "audio_base64": audio_b64,
+        "content_type": "audio/mpeg",
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+@router.post("/{notebook_id}/studio/slide-deck")
+async def generate_studio_slide_deck(
+    request: Request,
+    notebook_id: str,
+    body: SlideDeckRequest | None = None,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate a rich multi-component Slide Deck via the Strands Slide Deck Agent."""
+    from backend.services.slide_deck_service import generate_slide_deck_with_agent
+
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=(body.include_sources if body else True),
+    )
+    target_count = body.slide_count if body else 6
+
+    try:
+        deck = await generate_slide_deck_with_agent(nb_title, context_text, slide_count=target_count)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Slide Deck Agent failed: {exc}") from exc
+
+    return {
+        "title": deck.title,
+        "subtitle": deck.subtitle,
+        "slides": [s.model_dump() for s in deck.slides],
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+@router.post("/{notebook_id}/studio/slide-deck/export-pptx")
+async def export_studio_slide_deck_pptx(
+    notebook_id: str,
+    deck: dict,
+    principal: Principal = Depends(require_principal),
+) -> Response:
+    """Export a SlideDeckSpec JSON payload to a real PowerPoint (.pptx) file."""
+    from backend.services.slide_deck_service import build_pptx_bytes
+
+    try:
+        pptx_bytes = build_pptx_bytes(deck)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"PPTX export failed: {exc}") from exc
+    safe_name = re.sub(r"[^a-z0-9]+", "_", str(deck.get("title") or "slide_deck").lower()).strip("_") or "slide_deck"
+    return Response(
+        content=pptx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.pptx"'},
+    )
+
+
+@router.post("/{notebook_id}/studio/mind-map")
+async def generate_studio_mind_map(
+    request: Request,
+    notebook_id: str,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate a radial interactive Mind Map via the Strands Mind Map Agent."""
+    from backend.services.mind_map_service import generate_mind_map_with_agent
+
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=True,
+    )
+    try:
+        mind_map = await generate_mind_map_with_agent(nb_title, context_text)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Mind Map Agent failed: {exc}") from exc
+
+    total_nodes = 1 + len(mind_map.branches) + sum(len(b.children) for b in mind_map.branches)
+    return {
+        "title": mind_map.title,
+        "root_label": mind_map.root_label,
+        "root_summary": mind_map.root_summary,
+        "branches": [b.model_dump() for b in mind_map.branches],
+        "node_count": total_nodes,
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+@router.post("/{notebook_id}/studio/flashcards")
+async def generate_studio_flashcards(
+    request: Request,
+    notebook_id: str,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate active-recall study flashcards via the Strands Flashcards Agent."""
+    from backend.services.flashcards_service import generate_flashcards_with_agent
+
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=True,
+    )
+    try:
+        deck = await generate_flashcards_with_agent(nb_title, context_text, card_count=8)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Flashcards Agent failed: {exc}") from exc
+
+    return {
+        "title": deck.title,
+        "subtitle": deck.subtitle,
+        "cards": [c.model_dump() for c in deck.cards],
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+@router.post("/{notebook_id}/studio/quiz")
+async def generate_studio_quiz(
+    request: Request,
+    notebook_id: str,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate a multiple-choice quiz via the Strands Quiz Agent."""
+    from backend.services.quiz_service import generate_quiz_with_agent
+
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=True,
+    )
+    try:
+        quiz = await generate_quiz_with_agent(nb_title, context_text, question_count=6)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Quiz Agent failed: {exc}") from exc
+
+    return {
+        "title": quiz.title,
+        "subtitle": quiz.subtitle,
+        "questions": [q.model_dump() for q in quiz.questions],
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+class VideoOverviewRequest(BaseModel):
+    format_style: str = "Explainer"
+    voice_id: str = "Kajal"
+
+
+@router.post("/{notebook_id}/studio/video-overview")
+async def generate_studio_video_overview(
+    request: Request,
+    notebook_id: str,
+    body: VideoOverviewRequest | None = None,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, object]:
+    """Generate a narrated Video Overview (MP4 with Amazon Polly audio + Pillow/FFmpeg scenes)."""
+    from backend.services.video_overview_service import generate_video_overview_with_agent
+
+    nb_title, context_text, msg_count, src_count = await _collect_notebook_studio_context(
+        request,
+        notebook_id,
+        principal,
+        include_sources=True,
+    )
+    try:
+        result = await generate_video_overview_with_agent(
+            nb_title,
+            context_text,
+            format_style=(body.format_style if body else "Explainer"),
+            voice_id=(body.voice_id if body else "Kajal"),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Video Overview failed: {exc}") from exc
+
+    return {
+        **result,
+        "message_count": msg_count,
+        "source_count": src_count,
+    }
+
+
+@router.get("/studio/video-overview/file/{video_id}.mp4")
+async def get_studio_video_overview_file(video_id: str) -> FileResponse:
+    """Serve a generated Studio Video Overview MP4 file."""
+    from fastapi.responses import FileResponse as _FileResponse
+    from backend.services.video_overview_service import VIDEO_CACHE_DIR
+
+    safe_id = re.sub(r"[^a-f0-9]", "", video_id.lower())
+    mp4_path = VIDEO_CACHE_DIR / f"{safe_id}.mp4"
+    if not safe_id or not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Video Overview file not found.")
+    return _FileResponse(
+        path=str(mp4_path),
+        media_type="video/mp4",
+        filename=f"buddy_video_overview_{safe_id[:8]}.mp4",
+    )

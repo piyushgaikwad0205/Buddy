@@ -1,4 +1,11 @@
-import type { AppSpec, JSONValue, MutationSnapshot } from "../../types/appSpec";
+import type {
+  ActionDefinition,
+  AppSpec,
+  ComponentDefinition,
+  JSONValue,
+  MutationSnapshot,
+  StateField,
+} from "../../types/appSpec";
 
 export interface StatePatch {
   path: string;
@@ -33,12 +40,16 @@ export interface MutationOperation {
     | "update_properties"
     | "update_layout"
     | "update_actions"
-    | "update_bindings";
+    | "update_bindings"
+    | "update_state_field"
+    | "update_action";
   component_id: string;
   parent_id?: string;
-  component?: { id: string; name: string; type: string; properties: Record<string, JSONValue> };
+  component?: ComponentDefinition;
   properties?: Record<string, JSONValue>;
   direction?: "row" | "column";
+  state_field?: StateField;
+  action?: ActionDefinition;
 }
 
 type InvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;

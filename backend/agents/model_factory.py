@@ -6,7 +6,10 @@ from backend.core.settings import get_aws_region, get_bedrock_model_id
 from backend.core.telemetry import configure_tracing
 
 
-def create_bedrock_model(max_tokens: int | None = None) -> BedrockModel:
+def create_bedrock_model(
+    max_tokens: int | None = None,
+    model_id: str | None = None,
+) -> BedrockModel:
     configure_tracing()
     region = get_aws_region()
     if not region:
@@ -16,7 +19,7 @@ def create_bedrock_model(max_tokens: int | None = None) -> BedrockModel:
         )
 
     kwargs: dict[str, object] = {
-        "model_id": get_bedrock_model_id(),
+        "model_id": model_id or get_bedrock_model_id(),
         "boto_session": boto3.Session(region_name=region),
         "temperature": 0.2,
         "streaming": False,

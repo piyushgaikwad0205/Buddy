@@ -57,8 +57,43 @@ export function AppSpecRenderer({ spec, onComponentError }: AppSpecRendererProps
         </div>
       );
     } else {
-      const renderedChildren =
-        def.type === "scene_3d" ? null : childNodes.map((child) => renderNode(child));
+      let renderedChildren: React.ReactNode = null;
+      if (def.type !== "scene_3d" && def.type !== "three_scene") {
+        const grouped: React.ReactNode[] = [];
+        let controlBatch: LayoutNode[] = [];
+        const flushBatch = (batchKey: number) => {
+          if (!controlBatch.length) return;
+          if (controlBatch.length === 1) {
+            grouped.push(renderNode(controlBatch[0]));
+          } else {
+            grouped.push(
+              <div
+                key={`ctrl-grid-${def.id}-${batchKey}`}
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              >
+                {controlBatch.map((child) => renderNode(child))}
+              </div>
+            );
+          }
+          controlBatch = [];
+        };
+        childNodes.forEach((child, idx) => {
+          const childDef = compMap.get(child.component_id);
+          const isControl =
+            childDef &&
+            (childDef.type === "slider" ||
+              childDef.type === "statistics_card" ||
+              childDef.type === "stat_card");
+          if (isControl) {
+            controlBatch.push(child);
+          } else {
+            flushBatch(idx);
+            grouped.push(renderNode(child));
+          }
+        });
+        flushBatch(childNodes.length);
+        renderedChildren = grouped;
+      }
       inner = renderer({
         def,
         layoutNode: node,

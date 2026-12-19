@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CanvasWorkspace } from "../CanvasWorkspace";
 import { useCanvasStore } from "../../../store/canvasStore";
 import type { AppSpec } from "../../../types/appSpec";
@@ -29,61 +29,67 @@ const MIXED_SPEC: AppSpec = {
     { component_id: "scene", parent_id: "root" },
     { component_id: "heart", parent_id: "scene" },
   ],
-  state: { fields: [] },
+  state: { fields: [{ path: "bpm", value_type: "number", initial_value: 72 }] },
   actions: [],
 };
 
-describe("Phase 3: Component Selection & Property Inspector", () => {
+describe("Canvas AI Chat & Live Mutation Engine", () => {
   beforeEach(() => {
     useCanvasStore.getState().clearApp();
     useCanvasStore.getState().loadAppSpec("app-3d", MIXED_SPEC, 1);
     useCanvasStore.getState().setMode("edit");
   });
 
-  it("edits 2D heading text live and supports undo/redo", () => {
-    render(<CanvasWorkspace />);
-    fireEvent.click(screen.getByText("Title"));
+  it("renders full-height Canvas AI Chat without Property Inspector or pre-command chips", () => {
+    const onAiCommand = vi.fn();
+    render(<CanvasWorkspace onAiCommand={onAiCommand} />);
 
-    const textInput = screen.getByLabelText("Property text");
-    fireEvent.change(textInput, { target: { value: "Cardiac Anatomy" } });
+    expect(screen.getByText("Canvas AI Chat")).toBeInTheDocument();
+    expect(screen.queryByText("Property Inspector")).not.toBeInTheDocument();
+    expect(screen.queryByText("Add a navigation bar.")).not.toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText("Describe a change to apply to this Canvas...");
+    fireEvent.change(input, { target: { value: "Change heart color to blue" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply Change" }));
+
+    expect(onAiCommand).toHaveBeenCalledWith("Change heart color to blue");
+    expect(useCanvasStore.getState().aiChatMessages).toHaveLength(1);
+  });
+
+  it("applies atomic AI mutations while preserving unaffected runtimeState and supports undo/redo", () => {
+    render(<CanvasWorkspace />);
+    act(() => {
+      useCanvasStore.getState().setStateValue("bpm", 95);
+      useCanvasStore.getState().applyAiMutationPatch(
+        1,
+        [
+          {
+            op: "update_properties",
+            component_id: "title",
+            properties: { text: "Cardiac Anatomy" },
+          },
+          {
+            op: "update_properties",
+            component_id: "heart",
+            properties: { geometry: "torus" },
+          },
+        ],
+        "Updated title and heart geometry"
+      );
+    });
 
     expect(screen.getByText("Cardiac Anatomy")).toBeInTheDocument();
     expect(useCanvasStore.getState().appVersion).toBe(2);
+    expect(useCanvasStore.getState().runtimeState.bpm).toBe(95);
+    const heartDef = useCanvasStore
+      .getState()
+      .appSpec?.component_definitions.find((c) => c.id === "heart");
+    expect(heartDef?.properties.geometry).toBe("torus");
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(screen.getByText("Human Heart")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Redo" }));
     expect(screen.getByText("Cardiac Anatomy")).toBeInTheDocument();
-  });
-
-  it("edits 3D object geometry, position, and animation in the inspector", () => {
-    render(<CanvasWorkspace />);
-    fireEvent.click(screen.getByText("Heart"));
-
-    fireEvent.change(screen.getByLabelText("3D Geometry"), { target: { value: "torus" } });
-    fireEvent.change(screen.getByLabelText("Position X"), { target: { value: "1.5" } });
-    fireEvent.change(screen.getByLabelText("Animation Trigger"), {
-      target: { value: "on_hover" },
-    });
-
-    const heartDef = useCanvasStore
-      .getState()
-      .appSpec?.component_definitions.find((c) => c.id === "heart");
-    expect(heartDef?.properties.geometry).toBe("torus");
-    expect((heartDef?.properties.transform as { position: number[] }).position[0]).toBe(1.5);
-    expect((heartDef?.properties.animation as { trigger: string }).trigger).toBe("on_hover");
-  });
-
-  it("supports parent-child navigation and deselecting", () => {
-    render(<CanvasWorkspace />);
-    fireEvent.click(screen.getByText("Heart"));
-    expect(screen.getByText("#heart")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /↑ scene/i }));
-    expect(screen.getByText("#scene")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Deselect component" }));
-    expect(useCanvasStore.getState().selectedComponentId).toBeNull();
   });
 });

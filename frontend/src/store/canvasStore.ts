@@ -1,5 +1,15 @@
 import { create } from "zustand";
 import type { AppSpec, JSONValue } from "../types/appSpec";
+import type { MutationOperation } from "../canvas/api/canvasApi";
+import { applyMutationPatch } from "../canvas/mutations/mutationEngine";
+
+export interface CanvasAiMessage {
+  id: string;
+  role: "user" | "assistant" | "error";
+  text: string;
+  summary?: string;
+  opsCount?: number;
+}
 
 export type EditorMode = "edit" | "preview";
 export type ViewportSize = "desktop" | "tablet" | "mobile";
@@ -49,6 +59,13 @@ export interface CanvasState {
   setStateValue: (path: string, value: JSONValue) => void;
   triggerAction: (componentId: string, event: string, eventValue?: JSONValue) => void;
   updateComponentProperty: (componentId: string, key: string, value: JSONValue) => void;
+  aiChatMessages: CanvasAiMessage[];
+  addAiChatMessage: (msg: Omit<CanvasAiMessage, "id">) => void;
+  applyAiMutationPatch: (
+    baseVersion: number,
+    operations: MutationOperation[],
+    summary: string
+  ) => void;
   undo: () => void;
   redo: () => void;
   clearApp: () => void;
@@ -85,7 +102,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   fieldVersions: {},
   hiddenComponents: [],
   saveStatus: "saved",
-  mode: "edit",
+  mode: "preview",
   viewport: "desktop",
   zoom: 100,
   selectedComponentId: null,
@@ -98,6 +115,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   canUndo: false,
   canRedo: false,
   pastSpecs: [],
+  aiChatMessages: [],
   futureSpecs: [],
 
   setActiveView: (activeView) => set({ activeView }),
@@ -123,6 +141,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       fieldVersions: {},
       hiddenComponents: [],
       selectedComponentId: null,
+      mode: "preview",
       error: null,
       saveStatus: "saved",
       pastSpecs: [],
@@ -235,6 +254,55 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         saveStatus: "unsaved",
       };
     }),
+
+  addAiChatMessage: (msg) =>
+    set((state) => ({
+      aiChatMessages: [
+        ...state.aiChatMessages,
+        { ...msg, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` },
+      ],
+    })),
+
+  applyAiMutationPatch: (baseVersion, operations, summary) => {
+    const state = get();
+    if (!state.appSpec) {
+      throw new Error("No active AppSpec to mutate.");
+    }
+    const result = applyMutationPatch(
+      state.appId,
+      baseVersion,
+      state.appSpec,
+      {
+        appId: state.appId || "local",
+        baseVersion,
+        operations,
+      }
+    );
+    const past = [...state.pastSpecs, state.appSpec].slice(-25);
+    set({
+      appSpec: result.appSpec,
+      appVersion: result.version,
+      runtimeState: {
+        ...state.runtimeState,
+        ...((result.addedStateValues || {}) as Record<string, JSONValue>),
+      },
+      pastSpecs: past,
+      futureSpecs: [],
+      canUndo: true,
+      canRedo: false,
+      saveStatus: "unsaved",
+      aiChatMessages: [
+        ...state.aiChatMessages,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          role: "assistant",
+          text: summary,
+          summary,
+          opsCount: result.appliedCount,
+        },
+      ],
+    });
+  },
 
   undo: () =>
     set((state) => {

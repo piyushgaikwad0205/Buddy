@@ -11,6 +11,7 @@ export interface MutationApplyResult {
   appSpec: AppSpec;
   version: number;
   appliedCount: number;
+  addedStateValues?: Record<string, unknown>;
 }
 
 /**
@@ -35,6 +36,8 @@ export function applyMutationPatch(
   let defs: ComponentDefinition[] = structuredClone(currentSpec.component_definitions);
   let layout: LayoutNode[] = structuredClone(currentSpec.layout);
   let actions = structuredClone(currentSpec.actions);
+  const stateFields = structuredClone(currentSpec.state?.fields || []);
+  const addedStateValues: Record<string, unknown> = {};
 
   for (const op of patch.operations) {
     switch (op.op) {
@@ -43,9 +46,69 @@ export function applyMutationPatch(
         if (defs.some((d) => d.id === op.component!.id)) {
           throw new Error(`Duplicate component ID: ${op.component.id}`);
         }
-        const parentId = op.parent_id ?? "";
+        let parentId = op.parent_id ?? "";
         if (parentId && !defs.some((d) => d.id === parentId)) {
           throw new Error(`Unknown parent_id: ${parentId}`);
+        }
+        // Auto-wrap orphan 3D objects inside a valid three_scene + three_lighting
+        const THREE_CHILD_TYPES = new Set([
+          "three_object",
+          "object_3d",
+          "three_group",
+          "group_3d",
+          "three_model",
+          "model_3d",
+          "three_particles",
+          "particles_3d",
+          "three_text",
+          "text_3d",
+          "three_lighting",
+          "light_3d",
+          "three_environment",
+          "environment_3d",
+          "three_background",
+          "background_3d",
+          "three_camera",
+          "camera_3d",
+        ]);
+        const SCENE_PARENT_TYPES = new Set(["three_scene", "scene_3d", "three_group", "group_3d"]);
+        if (THREE_CHILD_TYPES.has(op.component.type)) {
+          const parentDef = defs.find((d) => d.id === parentId);
+          if (!parentDef || !SCENE_PARENT_TYPES.has(parentDef.type)) {
+            const existingScene = defs.find(
+              (d) => d.type === "three_scene" || d.type === "scene_3d"
+            );
+            if (existingScene) {
+              parentId = existingScene.id;
+            } else {
+              const autoSceneId = `auto_scene_${defs.length}`;
+              const rootContainer = layout.find((l) => l.parent_id === "")?.component_id ?? parentId;
+              defs.push({
+                id: autoSceneId,
+                name: "3D Scene",
+                type: "three_scene",
+                properties: { height: 280, background: "#f4f7f3" },
+              });
+              layout.push({
+                component_id: autoSceneId,
+                parent_id: rootContainer,
+                direction: "column",
+              });
+              const autoLightId = `auto_light_${defs.length}`;
+              defs.push({
+                id: autoLightId,
+                name: "Key Light",
+                type: "three_lighting",
+                properties: { intensity: 1.4, color: "#ffffff", position: [4, 6, 4] },
+              });
+              layout.push({
+                component_id: autoLightId,
+                parent_id: autoSceneId,
+                direction: "column",
+              });
+              parentId = autoSceneId;
+            }
+          }
         }
         defs.push(op.component);
         layout.push({
@@ -99,6 +162,27 @@ export function applyMutationPatch(
         if (op.direction) node.direction = op.direction;
         break;
       }
+      case "update_state_field": {
+        if (!op.state_field) throw new Error("update_state_field requires state_field.");
+        const idx = stateFields.findIndex((f) => f.path === op.state_field!.path);
+        if (idx >= 0) {
+          stateFields[idx] = op.state_field;
+        } else {
+          stateFields.push(op.state_field);
+        }
+        addedStateValues[op.state_field.path] = op.state_field.initial_value;
+        break;
+      }
+      case "update_action": {
+        if (!op.action) throw new Error("update_action requires action.");
+        const idx = actions.findIndex((a) => a.id === op.action!.id);
+        if (idx >= 0) {
+          actions[idx] = op.action;
+        } else {
+          actions.push(op.action);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -110,9 +194,11 @@ export function applyMutationPatch(
       components: defs.map((d) => d.name),
       component_definitions: defs,
       layout,
+      state: { fields: stateFields },
       actions,
     },
     version: currentVersion + 1,
     appliedCount: patch.operations.length,
+    addedStateValues,
   };
 }

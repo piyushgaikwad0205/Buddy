@@ -22,6 +22,7 @@ export type ComponentType =
   | "checkbox"
   | "radio_group"
   | "date_picker"
+  | "slider"
   // Actions
   | "button"
   | "icon_button"
@@ -36,12 +37,20 @@ export type ComponentType =
   | "alert"
   | "list"
   | "list_item"
+  | "code_block"
+  | "algorithm_viz"
+  | "math_plot"
+  | "equation_solver"
+  | "flow_graph"
+  | "simulation_runner"
+  | "interactive_simulator"
   // Data visualization
   | "table"
   | "bar_chart"
   | "line_chart"
   | "progress"
   | "stat_card"
+  | "statistics_card"
   // 3D Web Graphics
   | "scene_3d"
   | "object_3d"
@@ -52,7 +61,17 @@ export type ComponentType =
   | "environment_3d"
   | "light_3d"
   | "camera_3d"
-  | "group_3d";
+  | "group_3d"
+  | "three_scene"
+  | "three_object"
+  | "three_model"
+  | "three_text"
+  | "three_background"
+  | "three_particles"
+  | "three_environment"
+  | "three_lighting"
+  | "three_camera"
+  | "three_group";
 
 export type Geometry3DShape = "box" | "sphere" | "cylinder" | "cone" | "torus" | "plane";
 

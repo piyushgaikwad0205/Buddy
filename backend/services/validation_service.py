@@ -28,34 +28,202 @@ PROPERTY_TYPES: dict[ComponentType, dict[str, tuple[type, ...]]] = {
         "background": (str,),
     },
     ComponentType.HEADING: {"text": (str,), "level": (int,)},
-    ComponentType.TEXT: {"text": (str,)},
+    ComponentType.TEXT: {"text": (str,), "state_path": (str,), "bind": (str,)},
     ComponentType.INPUT: {
         "label": (str,),
         "placeholder": (str,),
         "input_type": (str,),
         "required": (bool,),
         "value": (str,),
+        "state_path": (str,),
+        "bind": (str,),
     },
     ComponentType.BUTTON: {
         "label": (str,),
         "variant": (str,),
         "disabled": (bool,),
     },
-    ComponentType.LIST: {"empty_message": (str,), "ordered": (bool,)},
+    ComponentType.LIST: {"empty_message": (str,), "ordered": (bool,), "state_path": (str,), "bind": (str,)},
     ComponentType.LIST_ITEM: {"text": (str,)},
     ComponentType.FORM: {"label": (str,), "submit_label": (str,)},
-    ComponentType.CHECKBOX: {"label": (str,), "checked": (bool,)},
+    ComponentType.CHECKBOX: {"label": (str,), "checked": (bool,), "state_path": (str,), "bind": (str,)},
     ComponentType.SELECT: {
         "label": (str,),
         "options": (list,),
         "placeholder": (str,),
+        "state_path": (str,),
+        "bind": (str,),
     },
     ComponentType.TEXTAREA: {
         "label": (str,),
         "placeholder": (str,),
         "rows": (int,),
         "required": (bool,),
+        "state_path": (str,),
+        "bind": (str,),
     },
+    ComponentType.SLIDER: {
+        "label": (str,),
+        "min": (int, float),
+        "max": (int, float),
+        "step": (int, float),
+        "value": (int, float),
+        "unit": (str,),
+        "state_path": (str,),
+        "bind": (str,),
+    },
+    ComponentType.STATISTICS_CARD: {
+        "label": (str,),
+        "value": (str, int, float),
+        "unit": (str,),
+        "trend": (str,),
+        "state_path": (str,),
+        "bind": (str,),
+    },
+    ComponentType.PROGRESS: {
+        "label": (str,),
+        "value": (int, float),
+        "max": (int, float),
+        "state_path": (str,),
+        "bind": (str,),
+    },
+    ComponentType.CODE_BLOCK: {
+        "title": (str,),
+        "language": (str,),
+        "code": (str,),
+    },
+    ComponentType.ALGORITHM_VIZ: {
+        "title": (str,),
+        "kind": (str,),
+        "values": (list,),
+        "target": (str, int, float),
+        "steps": (list,),
+    },
+    ComponentType.MATH_PLOT: {
+        "title": (str,),
+        "expr": (str,),
+        "expressions": (list,),
+        "x_min": (int, float),
+        "x_max": (int, float),
+        "y_min": (int, float),
+        "y_max": (int, float),
+        "x_label": (str,),
+        "y_label": (str,),
+        "animate_time": (bool,),
+    },
+    ComponentType.EQUATION_SOLVER: {
+        "title": (str,),
+        "mode": (str,),
+        "expr": (str,),
+        "a": (int, float),
+        "b": (int, float),
+        "symbolic_result": (str,),
+        "steps": (list,),
+        "roots": (list,),
+    },
+    ComponentType.FLOW_GRAPH: {
+        "title": (str,),
+        "nodes": (list,),
+        "edges": (list,),
+    },
+    ComponentType.SIMULATION_RUNNER: {
+        "title": (str,),
+        "operation": (str,),
+        "inputs": (list,),
+        "description": (str,),
+        "auto_run": (bool,),
+        "visual_mode": (str,),
+    },
+    ComponentType.INTERACTIVE_SIMULATOR: {
+        "title": (str,),
+        "subtitle": (str,),
+        "kpis": (list,),
+        "inputs": (list,),
+        "diagram": (dict,),
+        "primary_result": (dict,),
+        "secondary_results": (list,),
+        "status_rules": (list,),
+        "formula_note": (str,),
+    },
+    ComponentType.THREE_SCENE: {
+        "background": (str,),
+        "height": (int, float),
+        "camera_position": (list,),
+        "show_grid": (bool,),
+        "title": (str,),
+    },
+    ComponentType.THREE_OBJECT: {
+        "geometry": (str,),
+        "shape": (str,),
+        "args": (list,),
+        "color": (str,),
+        "position": (list,),
+        "rotation": (list,),
+        "scale": (list,),
+        "transform": (dict,),
+        "material": (dict,),
+        "animation": (dict,),
+        "expressions": (dict,),
+        "state_bindings": (dict,),
+    },
+    ComponentType.THREE_GROUP: {
+        "position": (list,),
+        "rotation": (list,),
+        "scale": (list,),
+        "transform": (dict,),
+        "animation": (dict,),
+        "expressions": (dict,),
+        "state_bindings": (dict,),
+    },
+    ComponentType.THREE_MODEL: {
+        "model_url": (str,),
+        "asset_id": (str,),
+        "label": (str,),
+        "geometry": (str,),
+        "color": (str,),
+        "position": (list,),
+        "rotation": (list,),
+        "scale": (list,),
+        "transform": (dict,),
+        "material": (dict,),
+        "animation": (dict,),
+        "state_bindings": (dict,),
+    },
+    ComponentType.THREE_TEXT: {
+        "text": (str,),
+        "color": (str,),
+        "size": (int, float),
+        "position": (list,),
+        "rotation": (list,),
+        "transform": (dict,),
+    },
+    ComponentType.THREE_BACKGROUND: {"color": (str,)},
+    ComponentType.THREE_PARTICLES: {
+        "count": (int,),
+        "color": (str,),
+        "secondary_color": (str,),
+        "size": (int, float),
+        "radius": (int, float),
+        "mode": (str,),
+        "animation": (dict,),
+        "state_bindings": (dict,),
+    },
+    ComponentType.THREE_ENVIRONMENT: {"preset": (str,)},
+    ComponentType.THREE_LIGHTING: {
+        "intensity": (int, float),
+        "color": (str,),
+        "position": (list,),
+    },
+    ComponentType.THREE_CAMERA: {
+        "position": (list,),
+        "fov": (int, float),
+    },
+}
+
+CONTAINER_TYPES = {
+    ComponentType.CONTAINER,
+    ComponentType.THREE_SCENE,
+    ComponentType.THREE_GROUP,
 }
 
 REQUIRED_PROPERTIES: dict[ComponentType, set[str]] = {
@@ -76,6 +244,10 @@ ALLOWED_EVENTS: dict[ComponentType, set[ActionEvent]] = {
     ComponentType.CHECKBOX: {ActionEvent.CHANGE, ActionEvent.TOGGLE},
     ComponentType.SELECT: {ActionEvent.CHANGE},
     ComponentType.TEXTAREA: {ActionEvent.INPUT, ActionEvent.CHANGE},
+    ComponentType.SLIDER: {ActionEvent.INPUT, ActionEvent.CHANGE},
+    ComponentType.THREE_OBJECT: {ActionEvent.CLICK},
+    ComponentType.THREE_GROUP: {ActionEvent.CLICK},
+    ComponentType.THREE_MODEL: {ActionEvent.CLICK},
 }
 
 STATE_OPERATIONS = {
@@ -143,9 +315,10 @@ def _validate_component_properties(
             continue
 
         _validate_json_value(value, f"{prefix}.{key}", errors)
-        if isinstance(value, str) and len(value) > MAX_TEXT_LENGTH:
+        max_len = 16000 if (component.type == ComponentType.CODE_BLOCK and key == "code") else MAX_TEXT_LENGTH
+        if isinstance(value, str) and len(value) > max_len:
             errors.append(
-                f"{prefix}.{key} must not exceed {MAX_TEXT_LENGTH} characters."
+                f"{prefix}.{key} must not exceed {max_len} characters."
             )
 
     if component.type == ComponentType.CONTAINER:
@@ -235,7 +408,7 @@ def _validate_layout(
             errors.append(
                 f"layout references unknown parent component '{node.parent_id}'."
             )
-        elif parent.type != ComponentType.CONTAINER:
+        elif parent.type not in CONTAINER_TYPES:
             errors.append(
                 f"layout parent '{node.parent_id}' must be a container component."
             )

@@ -60,8 +60,7 @@ describe("Phase 1: CanvasWorkspace UI Shell", () => {
     expect(screen.getByText("App Heading")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Add Button"));
-    expect(screen.getByText("#add_btn")).toBeInTheDocument();
-    expect(screen.getByText(/click → set_state/)).toBeInTheDocument();
+    expect(useCanvasStore.getState().selectedComponentId).toBe("add_btn");
   });
 
   it("submits AI command from the right sidebar", () => {

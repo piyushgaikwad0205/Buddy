@@ -4,6 +4,7 @@ import time
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.api.routes.agents import router as agents_router
@@ -13,6 +14,7 @@ from backend.api.routes.health import router as health_router
 from backend.api.routes.metrics import router as metrics_router
 from backend.api.routes.notebooks import router as notebooks_router
 from backend.api.routes.runs import router as runs_router
+from backend.api.routes.simulations import router as simulations_router
 from backend.api.routes.system import router as system_router
 from backend.core.auth import validate_auth_configuration
 from backend.core.logging_config import configure_logging, request_id_context
@@ -39,6 +41,20 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="BuddyBackend", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ],
+    allow_origin_regex=r"^(http://(localhost|127\.0\.0\.1)(:\d+)?|tauri://localhost|https?://tauri\.localhost)$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.middleware("http")
@@ -119,3 +135,4 @@ app.include_router(artifacts_router)
 app.include_router(notebooks_router)
 app.include_router(metrics_router)
 app.include_router(runs_router)
+app.include_router(simulations_router)
