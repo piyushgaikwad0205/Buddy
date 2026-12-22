@@ -7,6 +7,7 @@ import { FlowGraphRenderer } from "./FlowGraphRenderer";
 import { InteractiveSimulatorRenderer } from "./InteractiveSimulatorRenderer";
 import { MathPlotRenderer } from "./MathPlotRenderer";
 import { RunnableCodeBlock } from "./RunnableCodeBlock";
+import { SimulationArtifactRenderer } from "./SimulationArtifactRenderer";
 import { SimulationRunnerRenderer } from "./SimulationRunnerRenderer";
 import { ThreeSceneRenderer } from "./ThreeSceneRenderer";
 
@@ -584,6 +585,7 @@ export const COMPONENT_REGISTRY: Record<string, RegisteredComponentRenderer> = {
   flow_graph: ({ def }) => <FlowGraphRenderer def={def} />,
   simulation_runner: ({ def }) => <SimulationRunnerRenderer def={def} />,
   interactive_simulator: ({ def }) => <InteractiveSimulatorRenderer def={def} />,
+  simulation_artifact: ({ def }) => <SimulationArtifactRenderer def={def} />,
   statistics_card: ({ def, runtimeState }) => {
     const path = boundStatePath(def.properties);
     const val =

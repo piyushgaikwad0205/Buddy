@@ -44,6 +44,7 @@ export type ComponentType =
   | "flow_graph"
   | "simulation_runner"
   | "interactive_simulator"
+  | "simulation_artifact"
   // Data visualization
   | "table"
   | "bar_chart"

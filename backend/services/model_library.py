@@ -163,8 +163,13 @@ KNOWN_GLB_SOURCES: dict[str, dict[str, str]] = {
 INDEXED_PUBLIC_GLB_REPOS: list[tuple[str, str]] = [
     ("nasa/NASA-3D-Resources", "master"),
     ("mrdoob/three.js", "dev"),
+    ("KhronosGroup/glTF-Sample-Assets", "main"),
+    ("KhronosGroup/glTF-Sample-Models", "master"),
+    ("google/model-viewer", "master"),
     ("vodkashot-star/solar-system", "main"),
     ("shreyaa-web/CelestaView", "main"),
+    ("StarKnightt/brain-explorer", "main"),
+    ("yihalem123/Human-Organ3D", "main"),
 ]
 
 _REPO_GLB_INDEX: list[tuple[str, str, str, int]] = []  # (repo, branch, path, size)
@@ -315,11 +320,14 @@ async def _search_open_glb_on_web(query: str) -> tuple[str, str] | None:
                 fname = _slug_filename(Path(best).stem)
                 return fname, raw_url
 
-            # 2) Fallback: GitHub repository search for niche topics (e.g. brain, skull, turbine, cell)
-            for q_term in (f"{clean_q} glb 3d", f"{max(words, key=len)} glb"):
+            # 2) Fallback: GitHub repository search for niche 3D models without requiring 'glb' in repo title
+            longest = max(words, key=len)
+            search_queries = (f"{clean_q} 3d", f"{clean_q} gltf", f"{longest} 3d model")
+            seen_repos: set[str] = set()
+            for q_term in search_queries:
                 gh = await client.get(
                     "https://api.github.com/search/repositories",
-                    params={"q": q_term, "per_page": 4},
+                    params={"q": q_term, "per_page": 5},
                     headers={"User-Agent": "BuddyDesktop/1.0"},
                 )
                 if gh.status_code != 200:
@@ -327,8 +335,9 @@ async def _search_open_glb_on_web(query: str) -> tuple[str, str] | None:
                 for item in gh.json().get("items", []):
                     repo = item.get("full_name")
                     branch = item.get("default_branch") or "main"
-                    if not repo:
+                    if not repo or repo in seen_repos:
                         continue
+                    seen_repos.add(repo)
                     tree_resp = await client.get(
                         f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1",
                         headers={"User-Agent": "BuddyDesktop/1.0"},
@@ -341,11 +350,16 @@ async def _search_open_glb_on_web(query: str) -> tuple[str, str] | None:
                         if node.get("path", "").lower().endswith(".glb")
                         and 2048 < int(node.get("size") or 0) <= 12_000_000
                         and not any(bad in Path(node.get("path", "")).stem.lower() for bad in BAD_GLB_STEM_TERMS)
-                        and any(w in node.get("path", "").lower() for w in words)
                     ]
                     if not glbs:
                         continue
-                    glbs.sort(key=lambda n: int(n.get("size") or 0))
+                    # Prefer path matching query tokens first, then smallest clean GLB
+                    glbs.sort(
+                        key=lambda n: (
+                            -sum(1 for w in words if w in n.get("path", "").lower()),
+                            int(n.get("size") or 0),
+                        )
+                    )
                     best = glbs[0]["path"]
                     raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{quote(best)}"
                     fname = _slug_filename(Path(best).stem)

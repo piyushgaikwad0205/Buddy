@@ -564,6 +564,13 @@ function GLTFModelInner({
   const rot = asVec3(transform.rotation ?? props.rotation, [0, 0, 0]);
   const baseScale = asVec3(transform.scale ?? props.scale, [1, 1, 1]);
 
+  const modelTint =
+    typeof props.color === "string"
+      ? props.color
+      : typeof (props.material as Record<string, unknown> | undefined)?.color === "string"
+        ? String((props.material as Record<string, unknown>).color)
+        : undefined;
+
   const { normalizedScene, normFactor } = useMemo(() => {
     const cloned = gltf.scene.clone(true);
     const box = new THREE.Box3().setFromObject(cloned);
@@ -577,12 +584,21 @@ function GLTFModelInner({
     cloned.scale.setScalar(factor);
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (modelTint && mesh.material) {
+          const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          if (mat && "color" in mat) {
+            const clonedMat = mat.clone() as THREE.MeshStandardMaterial;
+            clonedMat.color = new THREE.Color(modelTint);
+            mesh.material = clonedMat;
+          }
+        }
       }
     });
     return { normalizedScene: cloned, normFactor: factor };
-  }, [gltf.scene]);
+  }, [gltf.scene, modelTint]);
 
   useFrame((_, delta) => {
     if (!groupRef.current) return;

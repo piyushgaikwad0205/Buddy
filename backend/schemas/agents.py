@@ -41,6 +41,7 @@ class ComponentType(StrEnum):
     FLOW_GRAPH = "flow_graph"
     SIMULATION_RUNNER = "simulation_runner"
     INTERACTIVE_SIMULATOR = "interactive_simulator"
+    SIMULATION_ARTIFACT = "simulation_artifact"
     THREE_SCENE = "three_scene"
     THREE_OBJECT = "three_object"
     THREE_MODEL = "three_model"

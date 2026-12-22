@@ -57,6 +57,7 @@ interface SourceItem {
 interface ChatMessage {
   role: "user" | "assistant";
   text: string;
+  appSpec?: AppSpec;
 }
 
 const THEMES = ["lavender", "sky", "coral", "lime", "honey"] as const;
@@ -678,7 +679,7 @@ export function BuddyNotebooksApp() {
     setChatError("");
 
     let useCanvas = forceCanvas;
-    const typeAssistantMessage = async (fullText: string) => {
+    const typeAssistantMessage = async (fullText: string, attachedSpec?: AppSpec) => {
       setMessages((prev) => [...prev, { role: "assistant", text: "" }]);
       let cursor = 0;
       const step = Math.max(2, Math.min(10, Math.ceil(fullText.length / 90)));
@@ -690,7 +691,11 @@ export function BuddyNotebooksApp() {
           setMessages((prev) => {
             if (!prev.length) return prev;
             const next = [...prev];
-            next[next.length - 1] = { role: "assistant", text: slice };
+            next[next.length - 1] = {
+              role: "assistant",
+              text: slice,
+              ...(isDone && attachedSpec ? { appSpec: attachedSpec } : {}),
+            };
             return next;
           });
           if (isDone) {
@@ -728,9 +733,9 @@ export function BuddyNotebooksApp() {
           prompt,
         });
         loadAppSpec(null, spec, 1);
-        const reply = `Compiled "${spec.title || prompt}" in Canvas (${spec.component_definitions.length} components).`;
+        const reply = `Built "${spec.title || prompt}" in the Canvas panel.`;
         if (voiceEnabled) void speakText(reply);
-        await typeAssistantMessage(reply);
+        await typeAssistantMessage(reply, spec);
       } catch (err) {
         setCanvasError(String(err));
         setChatError(String(err));
@@ -1329,13 +1334,29 @@ export function BuddyNotebooksApp() {
                     {m.role === "assistant" ? (
                       <>
                         <div dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(m.text) }} />
-                        <button
-                          type="button"
-                          onClick={() => void speakText(m.text)}
-                          className="mt-2 rounded-lg border border-[#e3e8e1] bg-white px-2.5 py-1 text-xs font-bold hover:bg-[#f2f6f0] cursor-pointer"
-                        >
-                          Speak
-                        </button>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void speakText(m.text)}
+                            className="rounded-lg border border-[#e3e8e1] bg-white px-2.5 py-1 text-xs font-bold hover:bg-[#f2f6f0] cursor-pointer"
+                          >
+                            Speak
+                          </button>
+                          {m.appSpec && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!m.appSpec) return;
+                                loadAppSpec(null, m.appSpec, 1);
+                                setActiveView("canvas");
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#d7ffb8] px-2.5 py-1 text-xs font-extrabold text-[#2c6305] hover:bg-[#c5f5a0] cursor-pointer"
+                            >
+                              <Maximize2 className="h-3 w-3" />
+                              Open in Canvas
+                            </button>
+                          )}
+                        </div>
                       </>
                     ) : (
                       m.text

@@ -145,6 +145,12 @@ PROPERTY_TYPES: dict[ComponentType, dict[str, tuple[type, ...]]] = {
         "status_rules": (list,),
         "formula_note": (str,),
     },
+    ComponentType.SIMULATION_ARTIFACT: {
+        "title": (str,),
+        "subtitle": (str,),
+        "html": (str,),
+        "height": (int, float),
+    },
     ComponentType.THREE_SCENE: {
         "background": (str,),
         "height": (int, float),
@@ -315,7 +321,12 @@ def _validate_component_properties(
             continue
 
         _validate_json_value(value, f"{prefix}.{key}", errors)
-        max_len = 16000 if (component.type == ComponentType.CODE_BLOCK and key == "code") else MAX_TEXT_LENGTH
+        if component.type == ComponentType.CODE_BLOCK and key == "code":
+            max_len = 16000
+        elif component.type == ComponentType.SIMULATION_ARTIFACT and key == "html":
+            max_len = 32000
+        else:
+            max_len = MAX_TEXT_LENGTH
         if isinstance(value, str) and len(value) > max_len:
             errors.append(
                 f"{prefix}.{key} must not exceed {max_len} characters."

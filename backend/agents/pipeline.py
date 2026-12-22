@@ -562,12 +562,54 @@ def _build_preset_mutation(
         (c.id for c in app_spec.component_definitions if c.type == ComponentType.THREE_SCENE),
         None,
     )
-    if not scene_id:
-        return None
-
     existing_ids = {c.id for c in app_spec.component_definitions}
     existing_paths = {f.path for f in app_spec.state.fields}
     ops: list[dict[str, Any]] = []
+
+    if not scene_id:
+        scene_id = "sim_scene"
+        while scene_id in existing_ids:
+            scene_id = f"{scene_id}_2"
+        existing_ids.add(scene_id)
+        ops.append(
+            {
+                "op": "add_component",
+                "component_id": scene_id,
+                "parent_id": root_id,
+                "component": {
+                    "id": scene_id,
+                    "name": "3D Simulation Scene",
+                    "type": "three_scene",
+                    "properties": {"height": 340, "background": "#fafcf9", "camera_position": [0, 0.6, 5.5]},
+                },
+            }
+        )
+        ops.append(
+            {
+                "op": "add_component",
+                "component_id": f"{scene_id}_light",
+                "parent_id": scene_id,
+                "component": {
+                    "id": f"{scene_id}_light",
+                    "name": "Key Light",
+                    "type": "three_lighting",
+                    "properties": {"intensity": 1.5, "color": "#ffffff", "position": [4, 6, 4]},
+                },
+            }
+        )
+        ops.append(
+            {
+                "op": "add_component",
+                "component_id": f"{scene_id}_env",
+                "parent_id": scene_id,
+                "component": {
+                    "id": f"{scene_id}_env",
+                    "name": "Studio Environment",
+                    "type": "three_environment",
+                    "properties": {"preset": "studio"},
+                },
+            }
+        )
 
     bindings: dict[str, str] = {"paused": "paused"}
     for param in preset.get("default_parameters", []):
@@ -672,12 +714,15 @@ def _build_preset_mutation(
             }
         )
 
+    label_txt = preset.get("label") or preset.get("group_name") or preset_id
+    summary = f"Added articulated {label_txt} with live physics/parameter controls."
+    hitl = _build_mutation_hitl_details(ops, app_spec, summary)
     return {
         "base_version": app_version,
-        "summary": (
-            f"Added multi-part {preset['label']} (8 alternating Na⁺ purple / Cl⁻ green ions) "
-            "with live Concentration / Dissolution slider control."
-        ),
+        "summary": summary,
+        "explanation": hitl["explanation"],
+        "changes": hitl["changes"],
+        "suggestions": hitl["suggestions"],
         "operations": ops,
     }
 
@@ -693,29 +738,94 @@ async def propose_live_mutation(
     from backend.catalog.dsa_catalog import resolve_dsa_preset
     from backend.catalog.scene3d_catalog import resolve_catalog_preset
 
-    preset_id = resolve_catalog_preset(instruction)
+    preset_id = resolve_catalog_preset(f"{instruction} {app_spec.title}")
     if preset_id:
         preset_patch = _build_preset_mutation(preset_id, app_spec, app_version)
         if preset_patch:
             logger.info("live_mutation_catalog_preset", extra={"preset_id": preset_id})
             return preset_patch
 
-    # Fast real-GLB path when mutating a 3D scene to add a concrete 3D object/planet/organ/spacecraft
+    # Fast real-GLB path when mutating a 3D scene to add OR swap/replace a concrete 3D model
     scene_id_existing = next(
         (c.id for c in app_spec.component_definitions if c.type == ComponentType.THREE_SCENE),
         None,
     )
+    sim_art_comp = next(
+        (c for c in app_spec.component_definitions if c.type == ComponentType.SIMULATION_ARTIFACT),
+        None,
+    )
+    if sim_art_comp is not None and not re.search(r"\b(3d\s+model|glb)\b", instruction, re.I):
+        from backend.services.simulation_artifact_service import mutate_simulation_artifact_with_agent
+
+        updated_art = await mutate_simulation_artifact_with_agent(
+            str(sim_art_comp.properties.get("title", app_spec.title)),
+            str(sim_art_comp.properties.get("html", "")),
+            instruction,
+        )
+        ops = [
+            {
+                "op": "update_properties",
+                "component_id": sim_art_comp.id,
+                "properties": {
+                    "title": updated_art.title,
+                    "subtitle": updated_art.subtitle,
+                    "html": updated_art.html,
+                },
+            }
+        ]
+        summary = f"Updated interactive simulation: {updated_art.title}"
+        hitl = _build_mutation_hitl_details(ops, app_spec, summary)
+        return {
+            "base_version": app_version,
+            "summary": summary,
+            "explanation": hitl["explanation"],
+            "changes": hitl["changes"],
+            "suggestions": hitl["suggestions"],
+            "operations": ops,
+        }
+    existing_model_comp = next(
+        (c for c in app_spec.component_definitions if c.type == ComponentType.THREE_MODEL),
+        None,
+    )
+    wants_add_3d = bool(re.search(r"\badd\b", instruction, re.I))
+    wants_swap_3d = bool(
+        existing_model_comp is not None
+        and re.search(r"\b(replace|swap|switch|change\s+(?:the\s+)?(?:3d\s+)?model\s+to)\b", instruction, re.I)
+    )
     if (
         scene_id_existing
-        and re.search(r"\badd\b", instruction, re.I)
-        and not re.search(r"\b(blood|flow|particles?|labels?|slider|speed|color|scale|size|orbit|ring)\b", instruction, re.I)
+        and (wants_add_3d or wants_swap_3d)
+        and not re.search(r"\b(blood|flow|particles?|labels?|slider|speed|color|scale|size|orbit|ring|rotate|rotation|position|move)\b", instruction, re.I)
     ):
         from backend.services.model_library import resolve_or_fetch_3d_model
 
-        glb_asset = await resolve_or_fetch_3d_model(instruction)
+        glb_asset = await resolve_or_fetch_3d_model(f"{instruction} {app_spec.title}", allow_general_scrape=True)
         if glb_asset is not None:
-            existing_ids = {c.id for c in app_spec.component_definitions}
             aid = glb_asset["asset_id"]
+            label_title = aid.replace("_", " ").title()
+            if wants_swap_3d and existing_model_comp is not None:
+                ops = [
+                    {
+                        "op": "update_properties",
+                        "component_id": existing_model_comp.id,
+                        "properties": {
+                            "asset_id": aid,
+                            "label": label_title,
+                            "model_url": glb_asset["model_url"],
+                        },
+                    }
+                ]
+                summary = f"Replaced 3D model '{existing_model_comp.id}' with web-scraped {label_title} (.glb)."
+                hitl = _build_mutation_hitl_details(ops, app_spec, summary)
+                return {
+                    "base_version": app_version,
+                    "summary": summary,
+                    "explanation": hitl["explanation"],
+                    "changes": hitl["changes"],
+                    "suggestions": hitl["suggestions"],
+                    "operations": ops,
+                }
+            existing_ids = {c.id for c in app_spec.component_definitions}
             cid = f"model_{aid}"
             idx = 2
             while cid in existing_ids:
@@ -723,37 +833,42 @@ async def propose_live_mutation(
                 idx += 1
             existing_models = sum(1 for c in app_spec.component_definitions if c.type == ComponentType.THREE_MODEL)
             offset_x = 2.6 + (existing_models % 3) * 1.4
-            label_title = aid.replace("_", " ").title()
+            ops = [
+                {
+                    "op": "add_component",
+                    "component_id": cid,
+                    "parent_id": scene_id_existing,
+                    "component": {
+                        "id": cid,
+                        "name": f"3D {label_title}",
+                        "type": "three_model",
+                        "properties": {
+                            "asset_id": aid,
+                            "label": label_title,
+                            "model_url": glb_asset["model_url"],
+                            "position": [offset_x, 0.0, 0.0],
+                            "scale": [0.45, 0.45, 0.45],
+                            "animation": {
+                                "property": glb_asset["animation"],
+                                "trigger": "on_load",
+                                "autoplay": True,
+                                "axis": "y",
+                                "speed": 0.8,
+                            },
+                            "state_bindings": {"speed": "speed", "scale": "scale", "paused": "paused"},
+                        },
+                    },
+                }
+            ]
+            summary = f"Added web-scraped 3D {label_title} GLB model to the scene."
+            hitl = _build_mutation_hitl_details(ops, app_spec, summary)
             return {
                 "base_version": app_version,
-                "summary": f"Added scraped 3D {label_title} GLB model to the scene.",
-                "operations": [
-                    {
-                        "op": "add_component",
-                        "component_id": cid,
-                        "parent_id": scene_id_existing,
-                        "component": {
-                            "id": cid,
-                            "name": f"3D {label_title}",
-                            "type": "three_model",
-                            "properties": {
-                                "asset_id": aid,
-                                "label": label_title,
-                                "model_url": glb_asset["model_url"],
-                                "position": [offset_x, 0.0, 0.0],
-                                "scale": [0.45, 0.45, 0.45],
-                                "animation": {
-                                    "property": glb_asset["animation"],
-                                    "trigger": "on_load",
-                                    "autoplay": True,
-                                    "axis": "y",
-                                    "speed": 0.8,
-                                },
-                                "state_bindings": {"speed": "speed", "scale": "scale", "paused": "paused"},
-                            },
-                        },
-                    }
-                ],
+                "summary": summary,
+                "explanation": hitl["explanation"],
+                "changes": hitl["changes"],
+                "suggestions": hitl["suggestions"],
+                "operations": ops,
             }
 
     # Fast 0ms path: check DSA step-by-step animation presets (instruction OR existing app context)

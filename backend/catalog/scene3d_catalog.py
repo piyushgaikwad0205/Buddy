@@ -124,6 +124,56 @@ SCENE_3D_PRESETS: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "pendulum_3d": {
+        "label": "3D Swinging Pendulum",
+        "group_name": "Swinging Pendulum Assembly",
+        "group_position": [0.0, 1.4, 0.0],
+        "group_animation": "pendulum",
+        "default_parameters": [
+            {"name": "length", "label": "Pendulum Length", "min_val": 0.4, "max_val": 3.0, "step": 0.1, "default_val": 1.5, "unit": "m"},
+            {"name": "gravity", "label": "Gravity", "min_val": 1.0, "max_val": 25.0, "step": 0.1, "default_val": 9.81, "unit": "m/s²"},
+            {"name": "amplitude", "label": "Initial Angle", "min_val": 0.1, "max_val": 1.4, "step": 0.05, "default_val": 0.55, "unit": "rad"},
+            {"name": "speed", "label": "Playback Speed", "min_val": 0.1, "max_val": 3.0, "step": 0.1, "default_val": 1.0, "unit": "x"},
+        ],
+        "objects": [
+            {
+                "id": "pendulum_pivot",
+                "name": "Pivot Bearing",
+                "geometry": "sphere",
+                "color": "#2c6305",
+                "position": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "scale": [1.0, 1.0, 1.0],
+                "args": [0.14, 24, 24],
+                "animation_property": "none",
+                "animation_axis": "z",
+            },
+            {
+                "id": "pendulum_rod",
+                "name": "Pendulum Rod",
+                "geometry": "cylinder",
+                "color": "#64748b",
+                "position": [0.0, -0.95, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "scale": [1.0, 1.0, 1.0],
+                "args": [0.04, 0.04, 1.9, 16],
+                "animation_property": "none",
+                "animation_axis": "z",
+            },
+            {
+                "id": "pendulum_bob",
+                "name": "Pendulum Bob",
+                "geometry": "sphere",
+                "color": "#58cc02",
+                "position": [0.0, -1.9, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "scale": [1.0, 1.0, 1.0],
+                "args": [0.28, 32, 32],
+                "animation_property": "none",
+                "animation_axis": "z",
+            },
+        ],
+    },
 }
 
 
@@ -132,4 +182,6 @@ def resolve_catalog_preset(text: str) -> str | None:
     lower = text.lower()
     if any(k in lower for k in ("nacl", "sodium chloride", "salt crystal", "ionic", "table salt")):
         return "ionic_crystal_nacl"
+    if "pendulum" in lower and any(k in lower for k in ("3d", "swing", "animat", "model", "assembly")):
+        return "pendulum_3d"
     return None

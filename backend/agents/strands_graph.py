@@ -849,7 +849,7 @@ class _AppSpecAssemblerNode(MultiAgentBase):
         ):
             from backend.services.model_library import resolve_or_fetch_3d_model
 
-            glb = await resolve_or_fetch_3d_model(prompt_str, allow_general_scrape=False)
+            glb = await resolve_or_fetch_3d_model(prompt_str, allow_general_scrape=True)
             if glb is not None:
                 data = spec.model_dump(mode="json")
                 shape_ids = {d["id"] for d in data["component_definitions"] if d["type"] == "three_object"}
@@ -895,6 +895,18 @@ class _AppSpecAssemblerNode(MultiAgentBase):
                     upgraded = AppSpec.model_validate(data)
                     validate_app_spec(upgraded)
                     spec = upgraded
+            elif any(d.type == ComponentType.THREE_OBJECT for d in spec.component_definitions):
+                # Never leave lazy primitive 3D blocks for open-ended simulations; synthesize a bespoke HTML5 simulation artifact!
+                from backend.services.simulation_artifact_service import (
+                    build_simulation_artifact_app_spec,
+                    generate_simulation_artifact_with_agent,
+                )
+
+                try:
+                    sim_art = await generate_simulation_artifact_with_agent(prompt_str or bp.title)
+                    spec = build_simulation_artifact_app_spec(sim_art)
+                except Exception as exc:
+                    logger.warning("assembler_sim_artifact_fallback_failed", extra={"error": str(exc)})
 
         self.last_app_spec = spec
         if invocation_state is not None:
@@ -1796,6 +1808,22 @@ async def run_strands_graph_pipeline(prompt: str) -> AppSpec:
         )
         validate_app_spec(spec)
         return spec
+
+    # Universal Simulation Artifact route (ChatGPT / Claude-style bespoke HTML5/Canvas simulation — zero hardcoding)
+    # Triggers for open-ended physics/bio/chem/math/engineering simulations not handled by a curated .glb 3D model, calculus solver, code, or DSA
+    if re.search(r"\b(simulat\w*|simulator|animat\w*|visualiz\w*|ripple|interference|mitosis|pendulum|orbit\w*|diffusion|waves?|elastic|collision|double\s+pendulum|magnetic\s+field|electric\s+field)\b", prompt, re.I) and not re.search(
+        r"\b(quiz|flashcards?|write\s+(?:a\s+)?(?:python|js|javascript|code))\b", prompt, re.I
+    ):
+        from backend.services.simulation_artifact_service import (
+            build_simulation_artifact_app_spec,
+            generate_simulation_artifact_with_agent,
+        )
+
+        try:
+            sim_art = await generate_simulation_artifact_with_agent(prompt)
+            return build_simulation_artifact_app_spec(sim_art)
+        except Exception as exc:
+            logger.warning("universal_sim_artifact_failed_falling_back", extra={"error": str(exc)})
 
     # Cascade Tier 2: Fast System-1 Nemotron assessment before Tier 3 Strands Architect
     s1_hint = await _nemotron_system1_classify(prompt)
